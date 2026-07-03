@@ -13,6 +13,7 @@ import (
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
 	"labproject/backend/internal/search"
+	backupsvc "labproject/backend/internal/service/backup"
 	projectsvc "labproject/backend/internal/service/project"
 	"labproject/backend/internal/util"
 )
@@ -21,6 +22,7 @@ type Router struct {
 	cfg      config.Config
 	db       *database.DB
 	projects projectsvc.Service
+	backups  backupsvc.Service
 	mux      *http.ServeMux
 }
 
@@ -36,6 +38,10 @@ func NewRouter(cfg config.Config, db *database.DB) http.Handler {
 			DB:          db,
 			StorageDir:  cfg.StorageDir,
 			SearchIndex: searchIndex,
+		},
+		backups: backupsvc.Service{
+			DB:         db,
+			StorageDir: cfg.StorageDir,
 		},
 		mux: http.NewServeMux(),
 	}
@@ -67,6 +73,9 @@ func (r *Router) routes() {
 	r.mux.HandleFunc("PATCH /v1/projects/{project_id}/members/{subject_id}", r.auth(r.updateMember))
 	r.mux.HandleFunc("DELETE /v1/projects/{project_id}/members/{subject_id}", r.auth(r.revokeMember))
 	r.mux.HandleFunc("GET /v1/search", r.auth(r.searchProjects))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/export", r.auth(r.exportProject))
+	r.mux.HandleFunc("POST /v1/admin/backups/export", r.auth(r.exportFullBackup))
+	r.mux.HandleFunc("POST /v1/admin/backups/import", r.auth(r.importBackup))
 }
 
 func (r *Router) health(w http.ResponseWriter, req *http.Request) {

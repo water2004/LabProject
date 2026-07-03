@@ -49,9 +49,43 @@ Cursor 分页响应：
 }
 ```
 
-## 2. 认证与用户 API
+## 2. 初始化、认证与用户 API
 
-用户、角色、权限 API 参考 Element Skin。
+系统只有两类用户：管理员和项目负责人。不提供普通用户自行注册。
+
+初始化 API：
+
+```text
+GET  /v1/setup/status
+POST /v1/setup/admin
+```
+
+`POST /v1/setup/admin` 只在 `users` 表为空时可用，用于创建第一个管理员并写入登录 cookie。系统初始化完成后再次调用必须返回 `409 Conflict`。
+
+请求：
+
+```json
+{
+  "display_name": "系统管理员",
+  "email": "admin@example.com",
+  "password": "至少 8 位"
+}
+```
+
+响应：
+
+```json
+{
+  "user": {
+    "id": "user_id",
+    "email": "admin@example.com",
+    "display_name": "系统管理员",
+    "status": "active",
+    "roles": ["admin"],
+    "permissions": []
+  }
+}
+```
 
 ```text
 POST /v1/auth/login
@@ -66,12 +100,27 @@ POST /v1/users/me/password
 
 ```text
 GET    /v1/admin/users
-GET    /v1/admin/users/{user_id}
-GET    /v1/admin/users/{user_id}/permissions
-PUT    /v1/admin/users/{user_id}/roles/{role_id}
-DELETE /v1/admin/users/{user_id}/roles/{role_id}
-PUT    /v1/admin/users/{user_id}/permissions/{permission_code}
-DELETE /v1/admin/users/{user_id}/permissions/{permission_code}
+POST   /v1/admin/users
+PATCH  /v1/admin/users/{user_id}
+POST   /v1/admin/users/{user_id}/password
+```
+
+`POST /v1/admin/users` 只创建项目负责人：
+
+```json
+{
+  "display_name": "张三",
+  "email": "zhangsan@example.com",
+  "password": "至少 8 位"
+}
+```
+
+`PATCH /v1/admin/users/{user_id}` 当前只允许更新账号状态：
+
+```json
+{
+  "status": "disabled"
+}
 ```
 
 ## 3. 项目 API

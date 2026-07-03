@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"labproject/backend/internal/util"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
@@ -21,9 +19,11 @@ type User struct {
 	ID          string   `json:"id"`
 	Email       string   `json:"email"`
 	DisplayName string   `json:"display_name"`
+	Status      string   `json:"status"`
 	Roles       []string `json:"roles"`
 	Permissions []string `json:"permissions"`
 	CreatedAt   int64    `json:"created_at"`
+	UpdatedAt   int64    `json:"updated_at"`
 }
 
 func Open(ctx context.Context, databaseURL string) (*DB, error) {
@@ -50,51 +50,6 @@ func NowMS() int64 {
 	return time.Now().UnixMilli()
 }
 
-func (db *DB) SeedAdmin(ctx context.Context, email, password string) error {
-	if email == "" || password == "" {
-		return nil
-	}
-	var exists bool
-	err := db.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email=$1)`, email).Scan(&exists)
-	if err != nil {
-		return err
-	}
-	if exists {
-		return nil
-	}
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	userID := util.NewID("usr")
-	subjectID := "user:" + userID
-	now := NowMS()
-	tx, err := db.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO users (id,email,password_hash,display_name,created_at,updated_at)
-		VALUES ($1,$2,$3,$4,$5,$5)
-	`, userID, email, string(passwordHash), "Administrator", now); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO permission_subjects (id,user_id,kind,status,created_at,updated_at)
-		VALUES ($1,$2,'user','active',$3,$3)
-	`, subjectID, userID, now); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO subject_roles (subject_id,role_id,created_at)
-		VALUES ($1,'super_admin',$2)
-	`, subjectID, now); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
 func (db *DB) CreateSession(ctx context.Context, userID, tokenHash string, expiresAt int64) error {
 	_, err := db.pool.Exec(ctx, `
 		INSERT INTO sessions (token_hash,user_id,expires_at,created_at)
@@ -111,9 +66,10 @@ func (db *DB) DeleteSession(ctx context.Context, tokenHash string) error {
 func (db *DB) UserIDForSession(ctx context.Context, tokenHash string) (string, error) {
 	var userID string
 	err := db.pool.QueryRow(ctx, `
-		SELECT user_id
-		FROM sessions
-		WHERE token_hash=$1 AND expires_at>$2
+		SELECT s.user_id
+		FROM sessions s
+		JOIN permission_subjects ps ON ps.user_id=s.user_id
+		WHERE s.token_hash=$1 AND s.expires_at>$2 AND ps.status='active'
 	`, tokenHash, NowMS()).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
@@ -124,8 +80,11 @@ func (db *DB) UserIDForSession(ctx context.Context, tokenHash string) (string, e
 func (db *DB) AuthenticateUser(ctx context.Context, email, password string) (*User, error) {
 	var userID, passwordHash string
 	err := db.pool.QueryRow(ctx, `
-		SELECT id,password_hash FROM users WHERE lower(email)=lower($1)
-	`, strings.TrimSpace(email)).Scan(&userID, &passwordHash)
+		SELECT u.id,u.password_hash
+		FROM users u
+		JOIN permission_subjects ps ON ps.user_id=u.id
+		WHERE u.email_normalized=$1 AND ps.status='active'
+	`, NormalizeEmail(email)).Scan(&userID, &passwordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -141,10 +100,11 @@ func (db *DB) AuthenticateUser(ctx context.Context, email, password string) (*Us
 func (db *DB) UserByID(ctx context.Context, userID string) (*User, error) {
 	var user User
 	err := db.pool.QueryRow(ctx, `
-		SELECT id,email,display_name,created_at
-		FROM users
-		WHERE id=$1
-	`, userID).Scan(&user.ID, &user.Email, &user.DisplayName, &user.CreatedAt)
+		SELECT u.id,u.email,u.display_name,ps.status,u.created_at,u.updated_at
+		FROM users u
+		JOIN permission_subjects ps ON ps.user_id=u.id
+		WHERE u.id=$1
+	`, userID).Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status, &user.CreatedAt, &user.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -158,6 +118,10 @@ func (db *DB) UserByID(ctx context.Context, userID string) (*User, error) {
 	user.Roles = roles
 	user.Permissions = PermissionsForRoles(roles)
 	return &user, nil
+}
+
+func NormalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
 }
 
 func (db *DB) RolesForUser(ctx context.Context, userID string) ([]string, error) {

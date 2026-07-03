@@ -7,11 +7,16 @@ func (db *DB) Migrate(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
 			email TEXT NOT NULL UNIQUE,
+			email_normalized TEXT NOT NULL UNIQUE,
 			password_hash TEXT NOT NULL,
 			display_name TEXT NOT NULL,
 			created_at BIGINT NOT NULL,
 			updated_at BIGINT NOT NULL
 		)`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_normalized TEXT`,
+		`UPDATE users SET email_normalized=lower(btrim(email)) WHERE email_normalized IS NULL OR email_normalized=''`,
+		`ALTER TABLE users ALTER COLUMN email_normalized SET NOT NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_normalized ON users(email_normalized)`,
 		`CREATE TABLE IF NOT EXISTS permission_subjects (
 			id TEXT PRIMARY KEY,
 			user_id TEXT UNIQUE REFERENCES users(id) ON DELETE CASCADE,
@@ -117,7 +122,6 @@ func (db *DB) seedRoles(ctx context.Context) error {
 	}{
 		{"project_leader", "项目负责人", "创建和管理自己负责或共享的项目", false},
 		{"admin", "管理员", "查看和管理全站项目", false},
-		{"super_admin", "超级管理员", "拥有全部非系统权限", true},
 	}
 	for _, role := range roles {
 		if _, err := db.pool.Exec(ctx, `

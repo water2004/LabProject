@@ -4,8 +4,11 @@ export interface User {
   id: string
   email: string
   display_name: string
+  status: string
   roles: string[]
   permissions: string[]
+  created_at?: number
+  updated_at?: number
 }
 
 export interface Project {
@@ -79,6 +82,20 @@ export async function login(email: string, password: string) {
   return api.post('/auth/login', { email, password })
 }
 
+export async function getSetupStatus() {
+  const res = await api.get<{ initialized: boolean }>('/setup/status')
+  return res.data
+}
+
+export async function setupAdmin(input: {
+  email: string
+  password: string
+  display_name: string
+}) {
+  const res = await api.post<{ user: User }>('/setup/admin', input)
+  return res.data.user
+}
+
 export async function logout() {
   return api.post('/auth/logout')
 }
@@ -86,6 +103,28 @@ export async function logout() {
 export async function getMe() {
   const res = await api.get<User>('/users/me')
   return res.data
+}
+
+export async function listUsers() {
+  const res = await api.get<{ items: User[] }>('/admin/users')
+  return res.data.items
+}
+
+export async function createProjectLeader(input: {
+  email: string
+  password: string
+  display_name: string
+}) {
+  const res = await api.post<User>('/admin/users', input)
+  return res.data
+}
+
+export async function updateUserStatus(userId: string, status: 'active' | 'disabled') {
+  return api.patch(`/admin/users/${userId}`, { status })
+}
+
+export async function resetUserPassword(userId: string, password: string) {
+  return api.post(`/admin/users/${userId}/password`, { password })
 }
 
 export async function listProjects() {

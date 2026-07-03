@@ -259,9 +259,13 @@ func (db *DB) AddSearchReindexJob(ctx context.Context, projectID, reason, messag
 }
 
 func (db *DB) AddAudit(ctx context.Context, projectID, actorSubjectID, actorUserID, action, targetID, detail string) error {
+	var projectValue any = projectID
+	if projectID == "" {
+		projectValue = nil
+	}
 	_, err := db.pool.Exec(ctx, `
 		INSERT INTO project_audit_logs (id,project_id,actor_subject_id,actor_user_id,action,target_id,detail,created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-	`, util.NewID("aud"), projectID, actorSubjectID, actorUserID, action, targetID, detail, NowMS())
+	`, util.NewID("aud"), projectValue, actorSubjectID, actorUserID, action, targetID, detail, NowMS())
 	return err
 }

@@ -14,9 +14,5 @@ storage:
 search:
   index_dir: "./storage/search/projects.bleve"
 
-admin:
-  email: "admin@example.com"
-  password: "ChangeMe123!"
-
 session:
   duration_hours: 168

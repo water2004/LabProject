@@ -14,8 +14,6 @@ type Config struct {
 	DatabaseURL     string
 	StorageDir      string
 	SearchIndexDir  string
-	AdminEmail      string
-	AdminPassword   string
 	SessionDuration time.Duration
 	SecureCookies   bool
 }
@@ -34,10 +32,6 @@ type fileConfig struct {
 	Search struct {
 		IndexDir string `yaml:"index_dir"`
 	} `yaml:"search"`
-	Admin struct {
-		Email    string `yaml:"email"`
-		Password string `yaml:"password"`
-	} `yaml:"admin"`
 	Session struct {
 		DurationHours int `yaml:"duration_hours"`
 	} `yaml:"session"`
@@ -64,8 +58,6 @@ func defaults() Config {
 		DatabaseURL:     "postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable",
 		StorageDir:      "./storage",
 		SearchIndexDir:  "./storage/search/projects.bleve",
-		AdminEmail:      "admin@example.com",
-		AdminPassword:   "ChangeMe123!",
 		SessionDuration: 7 * 24 * time.Hour,
 		SecureCookies:   false,
 	}
@@ -98,12 +90,6 @@ func applyFile(cfg *Config, path string) error {
 	if raw.Search.IndexDir != "" {
 		cfg.SearchIndexDir = raw.Search.IndexDir
 	}
-	if raw.Admin.Email != "" {
-		cfg.AdminEmail = raw.Admin.Email
-	}
-	if raw.Admin.Password != "" {
-		cfg.AdminPassword = raw.Admin.Password
-	}
 	if raw.Session.DurationHours > 0 {
 		cfg.SessionDuration = time.Duration(raw.Session.DurationHours) * time.Hour
 	}
@@ -115,8 +101,6 @@ func applyEnv(cfg *Config) {
 	cfg.DatabaseURL = env("DATABASE_URL", cfg.DatabaseURL)
 	cfg.StorageDir = env("STORAGE_DIR", cfg.StorageDir)
 	cfg.SearchIndexDir = env("SEARCH_INDEX_DIR", cfg.SearchIndexDir)
-	cfg.AdminEmail = env("ADMIN_EMAIL", cfg.AdminEmail)
-	cfg.AdminPassword = env("ADMIN_PASSWORD", cfg.AdminPassword)
 	if value := os.Getenv("SESSION_DURATION_HOURS"); value != "" {
 		if hours, err := strconv.Atoi(value); err == nil && hours > 0 {
 			cfg.SessionDuration = time.Duration(hours) * time.Hour

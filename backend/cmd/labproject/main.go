@@ -30,9 +30,6 @@ func main() {
 	if err := db.Migrate(ctx); err != nil {
 		log.Fatalf("migrate database: %v", err)
 	}
-	if err := db.SeedAdmin(ctx, cfg.AdminEmail, cfg.AdminPassword); err != nil {
-		log.Fatalf("seed admin: %v", err)
-	}
 
 	router := httpapi.NewRouter(cfg, db)
 	server := &http.Server{

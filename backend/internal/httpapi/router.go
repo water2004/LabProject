@@ -51,9 +51,15 @@ func NewRouter(cfg config.Config, db *database.DB) http.Handler {
 
 func (r *Router) routes() {
 	r.mux.HandleFunc("GET /v1/health", r.health)
+	r.mux.HandleFunc("GET /v1/setup/status", r.setupStatus)
+	r.mux.HandleFunc("POST /v1/setup/admin", r.setupAdmin)
 	r.mux.HandleFunc("POST /v1/auth/login", r.login)
 	r.mux.HandleFunc("POST /v1/auth/logout", r.auth(r.logout))
 	r.mux.HandleFunc("GET /v1/users/me", r.auth(r.me))
+	r.mux.HandleFunc("GET /v1/admin/users", r.auth(r.listAdminUsers))
+	r.mux.HandleFunc("POST /v1/admin/users", r.auth(r.createProjectLeader))
+	r.mux.HandleFunc("PATCH /v1/admin/users/{user_id}", r.auth(r.updateAdminUser))
+	r.mux.HandleFunc("POST /v1/admin/users/{user_id}/password", r.auth(r.resetAdminUserPassword))
 	r.mux.HandleFunc("GET /v1/projects", r.auth(r.listProjects))
 	r.mux.HandleFunc("POST /v1/projects", r.auth(r.createProject))
 	r.mux.HandleFunc("GET /v1/projects/{project_id}", r.auth(r.projectDetail))
@@ -100,11 +106,21 @@ func (r *Router) login(w http.ResponseWriter, req *http.Request) {
 		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "invalid email or password"})
 		return
 	}
+	if err := r.startSession(w, req, user); err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]any{
+		"user_id":     user.ID,
+		"permissions": user.Permissions,
+	})
+}
+
+func (r *Router) startSession(w http.ResponseWriter, req *http.Request, user *database.User) error {
 	token := randomToken()
 	expiresAt := time.Now().Add(r.cfg.SessionDuration)
 	if err := r.db.CreateSession(req.Context(), user.ID, hashToken(token), expiresAt.UnixMilli()); err != nil {
-		util.Error(w, err)
-		return
+		return err
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "access_token",
@@ -115,10 +131,7 @@ func (r *Router) login(w http.ResponseWriter, req *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		Expires:  expiresAt,
 	})
-	util.JSON(w, http.StatusOK, map[string]any{
-		"user_id":     user.ID,
-		"permissions": user.Permissions,
-	})
+	return nil
 }
 
 func (r *Router) logout(w http.ResponseWriter, req *http.Request, actor permission.Actor) {

@@ -20,9 +20,6 @@ storage:
   directory: "file-storage"
 search:
   index_dir: "file-search"
-admin:
-  email: "file@example.com"
-  password: "file-password"
 session:
   duration_hours: 12
 `), 0o644); err != nil {
@@ -46,9 +43,6 @@ session:
 	}
 	if cfg.StorageDir != "file-storage" || cfg.SearchIndexDir != "file-search" {
 		t.Fatalf("storage/search not loaded: %#v", cfg)
-	}
-	if cfg.AdminEmail != "file@example.com" || cfg.AdminPassword != "file-password" {
-		t.Fatalf("admin not loaded: %#v", cfg)
 	}
 	if cfg.SessionDuration != 24*time.Hour {
 		t.Fatalf("SessionDuration = %v", cfg.SessionDuration)

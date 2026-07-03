@@ -80,12 +80,12 @@ import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import {
   createProjectLeader,
-  getMe,
   listUsers,
   resetUserPassword,
   updateUserStatus,
   type User,
 } from '@/api'
+import { loadCurrentUser } from '@/session'
 
 const users = ref<User[]>([])
 const me = ref<User | null>(null)
@@ -102,7 +102,7 @@ const createForm = reactive({
 })
 
 onMounted(async () => {
-  me.value = await getMe()
+  me.value = await loadCurrentUser()
   await loadUsers()
 })
 

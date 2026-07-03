@@ -33,6 +33,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getSetupStatus, login, setupAdmin } from '@/api'
+import { loadCurrentUser, setCurrentUser } from '@/session'
 
 const route = useRoute()
 const router = useRouter()
@@ -59,12 +60,14 @@ async function submit() {
   try {
     if (initialized.value) {
       await login(email.value, password.value)
+      await loadCurrentUser(true)
     } else {
-      await setupAdmin({
+      const user = await setupAdmin({
         email: email.value,
         password: password.value,
         display_name: displayName.value,
       })
+      setCurrentUser(user)
       ElMessage.success('管理员账号已创建')
     }
     await router.push((route.query.redirect as string) || '/dashboard/projects')

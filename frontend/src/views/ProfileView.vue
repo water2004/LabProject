@@ -45,7 +45,8 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
-import { changeMyPassword, getMe, refreshSession, updateMe, type User } from '@/api'
+import { changeMyPassword, refreshSession, updateMe, type User } from '@/api'
+import { loadCurrentUser, setCurrentUser } from '@/session'
 
 const me = ref<User | null>(null)
 const savingProfile = ref(false)
@@ -63,7 +64,7 @@ const passwordForm = reactive({
 onMounted(loadMe)
 
 async function loadMe() {
-  me.value = await getMe()
+  me.value = await loadCurrentUser()
   profileForm.display_name = me.value.display_name
   profileForm.email = me.value.email
 }
@@ -75,6 +76,7 @@ async function saveProfile() {
       display_name: profileForm.display_name,
       email: profileForm.email,
     })
+    setCurrentUser(me.value)
     profileForm.display_name = me.value.display_name
     profileForm.email = me.value.email
     ElMessage.success('账号信息已保存')

@@ -24,12 +24,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { getMe, logout, type User } from '@/api'
+import { useSession } from '@/session'
 
-const me = ref<User | null>(null)
 const router = useRouter()
+const { currentUser: me, loadCurrentUser, signOut: logoutSession } = useSession()
 
 const canUseAdmin = computed(() =>
   Boolean(
@@ -41,14 +41,14 @@ const canUseAdmin = computed(() =>
 
 onMounted(async () => {
   try {
-    me.value = await getMe()
+    await loadCurrentUser()
   } catch {
-    me.value = null
+    // The route guard handles redirects; keep shell rendering stable.
   }
 })
 
 async function signOut() {
-  await logout()
+  await logoutSession()
   await router.push('/login')
 }
 </script>

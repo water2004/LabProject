@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { getMe } from '@/api'
+import { loadCurrentUser } from '@/session'
 import LoginView from '@/views/LoginView.vue'
 import ProjectsView from '@/views/ProjectsView.vue'
 import ProjectView from '@/views/ProjectView.vue'
@@ -27,7 +27,7 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   if (to.path === '/login') return true
   try {
-    await getMe()
+    await loadCurrentUser()
     return true
   } catch {
     return { path: '/login', query: { redirect: to.fullPath } }

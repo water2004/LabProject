@@ -1,0 +1,165 @@
+package httpapi
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"strings"
+	"time"
+
+	"labproject/backend/internal/config"
+	"labproject/backend/internal/database"
+	"labproject/backend/internal/permission"
+	"labproject/backend/internal/util"
+)
+
+type Router struct {
+	cfg config.Config
+	db  *database.DB
+	mux *http.ServeMux
+}
+
+func NewRouter(cfg config.Config, db *database.DB) http.Handler {
+	r := &Router{cfg: cfg, db: db, mux: http.NewServeMux()}
+	r.routes()
+	return r.withCORS(r.mux)
+}
+
+func (r *Router) routes() {
+	r.mux.HandleFunc("GET /v1/health", r.health)
+	r.mux.HandleFunc("POST /v1/auth/login", r.login)
+	r.mux.HandleFunc("POST /v1/auth/logout", r.auth(r.logout))
+	r.mux.HandleFunc("GET /v1/users/me", r.auth(r.me))
+}
+
+func (r *Router) health(w http.ResponseWriter, req *http.Request) {
+	util.JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (r *Router) login(w http.ResponseWriter, req *http.Request) {
+	var input struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := util.DecodeJSON(req, &input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	user, err := r.db.AuthenticateUser(req.Context(), input.Email, input.Password)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	if user == nil {
+		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "invalid email or password"})
+		return
+	}
+	token := randomToken()
+	expiresAt := time.Now().Add(r.cfg.SessionDuration)
+	if err := r.db.CreateSession(req.Context(), user.ID, hashToken(token), expiresAt.UnixMilli()); err != nil {
+		util.Error(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "access_token",
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   r.cfg.SecureCookies,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  expiresAt,
+	})
+	util.JSON(w, http.StatusOK, map[string]any{
+		"user_id":     user.ID,
+		"permissions": user.Permissions,
+	})
+}
+
+func (r *Router) logout(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	cookie, err := req.Cookie("access_token")
+	if err == nil {
+		_ = r.db.DeleteSession(req.Context(), hashToken(cookie.Value))
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "access_token",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		MaxAge:   -1,
+		SameSite: http.SameSiteLaxMode,
+	})
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (r *Router) me(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	user, err := r.db.UserByID(req.Context(), actor.UserID)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	if user == nil {
+		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "invalid session"})
+		return
+	}
+	util.JSON(w, http.StatusOK, user)
+}
+
+type authedHandler func(http.ResponseWriter, *http.Request, permission.Actor)
+
+func (r *Router) auth(next authedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		actor, ok := r.actor(req)
+		if !ok {
+			util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "authentication required"})
+			return
+		}
+		next(w, req, actor)
+	}
+}
+
+func (r *Router) actor(req *http.Request) (permission.Actor, bool) {
+	cookie, err := req.Cookie("access_token")
+	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+		return permission.Actor{}, false
+	}
+	userID, err := r.db.UserIDForSession(req.Context(), hashToken(cookie.Value))
+	if err != nil || userID == "" {
+		return permission.Actor{}, false
+	}
+	user, err := r.db.UserByID(req.Context(), userID)
+	if err != nil || user == nil {
+		return permission.Actor{}, false
+	}
+	return permission.NewActor(user.ID, user.Permissions), true
+}
+
+func (r *Router) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		origin := req.Header.Get("Origin")
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
+		}
+		if req.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+func randomToken() string {
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(buf[:])
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}

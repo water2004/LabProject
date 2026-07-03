@@ -27,6 +27,10 @@ type Router struct {
 }
 
 func NewRouter(cfg config.Config, db *database.DB) http.Handler {
+	return NewRouterInstance(cfg, db)
+}
+
+func NewRouterInstance(cfg config.Config, db *database.DB) *Router {
 	searchIndex, err := search.Open(cfg.SearchIndexDir)
 	if err != nil {
 		log.Printf("open search index: %v", err)
@@ -46,7 +50,15 @@ func NewRouter(cfg config.Config, db *database.DB) http.Handler {
 		mux: http.NewServeMux(),
 	}
 	r.routes()
-	return r.withCORS(r.mux)
+	return r
+}
+
+func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	r.withCORS(r.mux).ServeHTTP(w, req)
+}
+
+func (r *Router) Close() error {
+	return r.projects.SearchIndex.Close()
 }
 
 func (r *Router) routes() {

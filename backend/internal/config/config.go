@@ -38,7 +38,7 @@ type fileConfig struct {
 }
 
 func Load() (Config, error) {
-	cfg := defaults()
+	cfg := Defaults()
 	if err := applyFile(&cfg, configPath()); err != nil {
 		return Config{}, err
 	}
@@ -47,12 +47,12 @@ func Load() (Config, error) {
 }
 
 func FromEnv() Config {
-	cfg := defaults()
+	cfg := Defaults()
 	applyEnv(&cfg)
 	return cfg
 }
 
-func defaults() Config {
+func Defaults() Config {
 	return Config{
 		HTTPAddr:        ":8080",
 		DatabaseURL:     "postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable",

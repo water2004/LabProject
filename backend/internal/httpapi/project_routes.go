@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"net/http"
+	"path/filepath"
+	"strings"
 
 	"labproject/backend/internal/permission"
 	projectsvc "labproject/backend/internal/service/project"
@@ -133,4 +135,101 @@ func (r *Router) rollbackCommit(w http.ResponseWriter, req *http.Request, actor 
 		return
 	}
 	util.JSON(w, http.StatusCreated, commit)
+}
+
+func (r *Router) listFiles(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	files, err := r.projects.ListFiles(req.Context(), actor, req.PathValue("project_id"))
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]any{"items": files})
+}
+
+func (r *Router) uploadFile(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	if err := req.ParseMultipartForm(64 << 20); err != nil {
+		util.Error(w, util.HTTPError{Status: http.StatusBadRequest, Detail: "invalid multipart form"})
+		return
+	}
+	file, header, err := req.FormFile("file")
+	if err != nil {
+		util.Error(w, util.HTTPError{Status: http.StatusBadRequest, Detail: "file required"})
+		return
+	}
+	defer file.Close()
+	record, err := r.projects.UploadFile(req.Context(), actor, req.PathValue("project_id"), header.Filename, header.Header.Get("Content-Type"), file)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusCreated, record)
+}
+
+func (r *Router) downloadFile(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	project, file, err := r.projects.File(req.Context(), actor, req.PathValue("project_id"), req.PathValue("file_id"))
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	path := filepath.Join(r.cfg.StorageDir, "projects", project.ID, filepath.FromSlash(file.RelativePath))
+	w.Header().Set("Content-Disposition", `attachment; filename="`+file.OriginalName+`"`)
+	if file.MimeType != "" {
+		w.Header().Set("Content-Type", file.MimeType)
+	}
+	http.ServeFile(w, req, path)
+}
+
+func (r *Router) listMembers(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	members, err := r.projects.ListMembers(req.Context(), actor, req.PathValue("project_id"))
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]any{"items": members})
+}
+
+func (r *Router) addMember(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	var input projectsvc.MemberInput
+	if err := util.DecodeJSON(req, &input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	if err := r.projects.UpsertMember(req.Context(), actor, req.PathValue("project_id"), input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (r *Router) updateMember(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	var input projectsvc.MemberInput
+	if err := util.DecodeJSON(req, &input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	if input.UserID == "" {
+		input.UserID = strings.TrimPrefix(req.PathValue("subject_id"), "user:")
+	}
+	if err := r.projects.UpsertMember(req.Context(), actor, req.PathValue("project_id"), input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (r *Router) revokeMember(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	if err := r.projects.RevokeMember(req.Context(), actor, req.PathValue("project_id"), req.PathValue("subject_id")); err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (r *Router) searchProjects(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	results, err := r.projects.Search(req.Context(), actor, req.URL.Query().Get("q"))
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]any{"items": results})
 }

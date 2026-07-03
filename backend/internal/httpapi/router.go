@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"labproject/backend/internal/config"
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
+	"labproject/backend/internal/search"
 	projectsvc "labproject/backend/internal/service/project"
 	"labproject/backend/internal/util"
 )
@@ -23,12 +25,17 @@ type Router struct {
 }
 
 func NewRouter(cfg config.Config, db *database.DB) http.Handler {
+	searchIndex, err := search.Open(cfg.SearchIndexDir)
+	if err != nil {
+		log.Printf("open search index: %v", err)
+	}
 	r := &Router{
 		cfg: cfg,
 		db:  db,
 		projects: projectsvc.Service{
-			DB:         db,
-			StorageDir: cfg.StorageDir,
+			DB:          db,
+			StorageDir:  cfg.StorageDir,
+			SearchIndex: searchIndex,
 		},
 		mux: http.NewServeMux(),
 	}
@@ -52,6 +59,14 @@ func (r *Router) routes() {
 	r.mux.HandleFunc("GET /v1/projects/{project_id}/commits/{commit_id}", r.auth(r.commitDetail))
 	r.mux.HandleFunc("GET /v1/projects/{project_id}/commits/{commit_id}/diff", r.auth(r.commitDiff))
 	r.mux.HandleFunc("POST /v1/projects/{project_id}/commits/{commit_id}/rollback", r.auth(r.rollbackCommit))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/files", r.auth(r.listFiles))
+	r.mux.HandleFunc("POST /v1/projects/{project_id}/files", r.auth(r.uploadFile))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/files/{file_id}/download", r.auth(r.downloadFile))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/members", r.auth(r.listMembers))
+	r.mux.HandleFunc("POST /v1/projects/{project_id}/members", r.auth(r.addMember))
+	r.mux.HandleFunc("PATCH /v1/projects/{project_id}/members/{subject_id}", r.auth(r.updateMember))
+	r.mux.HandleFunc("DELETE /v1/projects/{project_id}/members/{subject_id}", r.auth(r.revokeMember))
+	r.mux.HandleFunc("GET /v1/search", r.auth(r.searchProjects))
 }
 
 func (r *Router) health(w http.ResponseWriter, req *http.Request) {

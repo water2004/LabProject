@@ -67,6 +67,19 @@ func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor 
 	util.JSON(w, http.StatusOK, map[string]any{"items": users})
 }
 
+func (r *Router) me(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	user, err := r.db.UserByID(req.Context(), actor.UserID)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	if user == nil {
+		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "invalid session"})
+		return
+	}
+	util.JSON(w, http.StatusOK, user)
+}
+
 func (r *Router) updateMe(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	if err := actor.Require("account.update.self"); err != nil {
 		util.Error(w, err)
@@ -80,13 +93,9 @@ func (r *Router) updateMe(w http.ResponseWriter, req *http.Request, actor permis
 		util.Error(w, err)
 		return
 	}
-	user, err := r.db.UpdateOwnAccount(req.Context(), actor.UserID, input.Email, input.DisplayName)
+	user, err := r.users.UpdateOwnAccount(req.Context(), actor.UserID, input.Email, input.DisplayName)
 	if err != nil {
 		util.Error(w, userHTTPError(err))
-		return
-	}
-	if err := r.redis.InvalidateAuthUser(req.Context(), actor.UserID); err != nil {
-		util.Error(w, err)
 		return
 	}
 	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.update_self", actor.UserID, "")
@@ -116,16 +125,8 @@ func (r *Router) changeMyPassword(w http.ResponseWriter, req *http.Request, acto
 		util.Error(w, err)
 		return
 	}
-	if err := r.db.ChangeOwnPassword(req.Context(), actor.UserID, input.CurrentPassword, input.NewPassword, hashToken(refreshCookie.Value)); err != nil {
+	if err := r.users.ChangeOwnPassword(req.Context(), actor.UserID, input.CurrentPassword, input.NewPassword, accessCookie.Value, refreshCookie.Value); err != nil {
 		util.Error(w, userHTTPError(err))
-		return
-	}
-	if err := r.redis.DeleteAccessTokensByUserExcept(req.Context(), actor.UserID, hashToken(accessCookie.Value)); err != nil {
-		util.Error(w, err)
-		return
-	}
-	if err := r.redis.InvalidateAuthUser(req.Context(), actor.UserID); err != nil {
-		util.Error(w, err)
 		return
 	}
 	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.change_password", actor.UserID, "")
@@ -177,19 +178,9 @@ func (r *Router) updateAdminUser(w http.ResponseWriter, req *http.Request, actor
 		util.Error(w, util.HTTPError{Status: http.StatusBadRequest, Detail: "cannot disable current user"})
 		return
 	}
-	if err := r.db.UpdateUserStatus(req.Context(), userID, input.Status); err != nil {
+	if err := r.users.UpdateStatus(req.Context(), userID, input.Status); err != nil {
 		util.Error(w, userHTTPError(err))
 		return
-	}
-	if err := r.redis.InvalidateAuthUser(req.Context(), userID); err != nil {
-		util.Error(w, err)
-		return
-	}
-	if input.Status != "active" {
-		if err := r.redis.DeleteAccessTokensByUser(req.Context(), userID); err != nil {
-			util.Error(w, err)
-			return
-		}
 	}
 	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.update_status", userID, input.Status)
 	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -212,16 +203,8 @@ func (r *Router) resetAdminUserPassword(w http.ResponseWriter, req *http.Request
 		util.Error(w, err)
 		return
 	}
-	if err := r.db.ResetUserPassword(req.Context(), userID, input.Password); err != nil {
+	if err := r.users.ResetPassword(req.Context(), userID, input.Password); err != nil {
 		util.Error(w, userHTTPError(err))
-		return
-	}
-	if err := r.redis.InvalidateAuthUser(req.Context(), userID); err != nil {
-		util.Error(w, err)
-		return
-	}
-	if err := r.redis.DeleteAccessTokensByUser(req.Context(), userID); err != nil {
-		util.Error(w, err)
 		return
 	}
 	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.reset_password", userID, "")

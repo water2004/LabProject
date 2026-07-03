@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Frontend build output
+dist/
+.vite/
+
+# Go build/test artifacts
+*.exe
+*.test
+coverage.out
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# Runtime storage
+storage/
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+
+# Search indexes and backups
+*.bleve/
+*.zip
+
+# Logs
+*.log
+logs/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

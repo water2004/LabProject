@@ -1,0 +1,72 @@
+export interface User {
+  id: string
+  email: string
+  display_name: string
+  status: string
+  roles: string[]
+  permissions: string[]
+  created_at?: number
+  updated_at?: number
+}
+
+export interface Project {
+  id: string
+  name: string
+  description: string
+  owner_user_id: string
+  owner_display_name: string
+  status: string
+  my_access_level: string
+  head_commit_id: string
+  head_commit_no: number
+  file_count: number
+  member_count: number
+  created_at: number
+  updated_at: number
+}
+
+export interface Commit {
+  id: string
+  commit_no: number
+  parent_commit_id: string
+  content_hash: string
+  content_markdown?: string
+  message: string
+  author_user_id: string
+  created_at: number
+}
+
+export interface Draft {
+  base_commit_id: string
+  content_markdown: string
+  content_hash: string
+  autosaved_at: number
+  dirty: boolean
+}
+
+export interface ProjectFile {
+  id: string
+  original_name: string
+  size_bytes: number
+  sha256: string
+  mime_type: string
+  created_at: number
+}
+
+export interface ProjectMember {
+  subject_id: string
+  user_id: string
+  display_name: string
+  access_level: 'viewer' | 'editor'
+  created_at: number
+}
+
+export interface SearchResult {
+  project_id: string
+  project_name: string
+  owner_display_name: string
+  head_commit_id: string
+  snippet: string
+  rank: number
+  updated_at: number
+}

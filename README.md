@@ -36,3 +36,32 @@ ADMIN_PASSWORD
 SECURE_COOKIES
 HTTP_PORT
 ```
+
+## 开发模式
+
+本项目开发环境默认复用 Element Skin 本机 PostgreSQL：
+
+```text
+postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable
+```
+
+后端：
+
+```powershell
+cd D:\LabProject\backend
+go run ./cmd/labproject
+```
+
+前端：
+
+```powershell
+cd D:\LabProject\frontend
+npm install
+npm run dev
+```
+
+访问：
+
+```text
+http://localhost:5173
+```

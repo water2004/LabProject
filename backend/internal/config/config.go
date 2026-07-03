@@ -19,7 +19,7 @@ type Config struct {
 func FromEnv() Config {
 	return Config{
 		HTTPAddr:        env("HTTP_ADDR", ":8080"),
-		DatabaseURL:     env("DATABASE_URL", "postgres://labproject:labproject@localhost:5432/labproject?sslmode=disable"),
+		DatabaseURL:     env("DATABASE_URL", "postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable"),
 		StorageDir:      env("STORAGE_DIR", "./storage"),
 		SearchIndexDir:  env("SEARCH_INDEX_DIR", "./storage/search/projects.bleve"),
 		AdminEmail:      env("ADMIN_EMAIL", "admin@example.com"),

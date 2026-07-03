@@ -5,6 +5,7 @@ import ProjectsView from '@/views/ProjectsView.vue'
 import ProjectView from '@/views/ProjectView.vue'
 import SearchView from '@/views/SearchView.vue'
 import AdminProjectsView from '@/views/AdminProjectsView.vue'
+import BackupView from '@/views/BackupView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -15,6 +16,7 @@ const router = createRouter({
     { path: '/dashboard/projects/:projectId', component: ProjectView },
     { path: '/dashboard/search', component: SearchView },
     { path: '/admin/projects', component: AdminProjectsView },
+    { path: '/admin/backup', component: BackupView },
   ],
 })
 

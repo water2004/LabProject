@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: labproject
+      POSTGRES_USER: labproject
+      POSTGRES_PASSWORD: labproject
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U labproject -d labproject"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: ghcr.io/${GHCR_OWNER:-local}/labproject-backend:latest
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HTTP_ADDR: :8080
+      DATABASE_URL: postgres://labproject:labproject@postgres:5432/labproject?sslmode=disable
+      STORAGE_DIR: /data
+      SEARCH_INDEX_DIR: /data/search/projects.bleve
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-ChangeMe123!}
+      SECURE_COOKIES: ${SECURE_COOKIES:-false}
+    volumes:
+      - app-storage:/data
+
+  frontend:
+    image: ghcr.io/${GHCR_OWNER:-local}/labproject-frontend:latest
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${HTTP_PORT:-8081}:80"
+
+volumes:
+  postgres-data:
+  app-storage:

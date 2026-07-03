@@ -17,7 +17,7 @@
       <el-tab-pane label="文档" name="document">
         <div class="editor-grid">
           <textarea v-model="markdown" class="markdown-editor" @input="queueSave" />
-          <article class="markdown-preview">{{ markdown }}</article>
+          <article class="markdown-preview" v-html="renderedMarkdown" />
         </div>
       </el-tab-pane>
 
@@ -82,6 +82,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import { renderMarkdown } from '@/markdown'
 import {
   addMember,
   commitDocument,
@@ -114,6 +115,7 @@ const saveTimer = ref<number | undefined>()
 const committing = ref(false)
 const memberUserId = ref('')
 const memberAccess = ref('viewer')
+const renderedMarkdown = computed(() => renderMarkdown(markdown.value))
 
 onMounted(load)
 

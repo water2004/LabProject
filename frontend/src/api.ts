@@ -82,6 +82,11 @@ export async function login(email: string, password: string) {
   return api.post('/auth/login', { email, password })
 }
 
+export async function refreshSession() {
+  const res = await api.post<{ ok: boolean, expires_at: number }>('/auth/session/refresh')
+  return res.data
+}
+
 export async function getSetupStatus() {
   const res = await api.get<{ initialized: boolean }>('/setup/status')
   return res.data
@@ -103,6 +108,21 @@ export async function logout() {
 export async function getMe() {
   const res = await api.get<User>('/users/me')
   return res.data
+}
+
+export async function updateMe(input: {
+  email?: string
+  display_name?: string
+}) {
+  const res = await api.patch<User>('/users/me', input)
+  return res.data
+}
+
+export async function changeMyPassword(input: {
+  current_password: string
+  new_password: string
+}) {
+  return api.post('/users/me/password', input)
 }
 
 export async function listUsers() {

@@ -26,6 +26,8 @@ var (
 	ErrInvalidRole        = errors.New("invalid user role")
 	ErrInvalidStatus      = errors.New("invalid user status")
 	ErrInvalidDisplayName = errors.New("display name is required")
+	ErrInvalidCurrentPass = errors.New("current password is incorrect")
+	ErrNoAccountChanges   = errors.New("no account changes provided")
 	ErrUserNotFound       = errors.New("user not found")
 )
 
@@ -166,6 +168,96 @@ func (db *DB) ResetUserPassword(ctx context.Context, userID, password string) er
 	}
 	_, err = db.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
 	return err
+}
+
+func (db *DB) UpdateOwnAccount(ctx context.Context, userID string, email, displayName *string) (*User, error) {
+	if email == nil && displayName == nil {
+		return nil, ErrNoAccountChanges
+	}
+	current, err := db.UserByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil {
+		return nil, ErrUserNotFound
+	}
+	nextEmail := current.Email
+	nextDisplayName := current.DisplayName
+	if email != nil {
+		if err := validateEmail(*email); err != nil {
+			return nil, err
+		}
+		nextEmail = strings.TrimSpace(*email)
+	}
+	if displayName != nil {
+		if strings.TrimSpace(*displayName) == "" {
+			return nil, ErrInvalidDisplayName
+		}
+		nextDisplayName = strings.TrimSpace(*displayName)
+	}
+	tag, err := db.pool.Exec(ctx, `
+		UPDATE users
+		SET email=$2, email_normalized=$3, display_name=$4, updated_at=$5
+		WHERE id=$1
+	`, userID, nextEmail, NormalizeEmail(nextEmail), nextDisplayName, NowMS())
+	if err != nil {
+		return nil, mapUserWriteError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, ErrUserNotFound
+	}
+	return db.UserByID(ctx, userID)
+}
+
+func (db *DB) ChangeOwnPassword(ctx context.Context, userID, currentPassword, newPassword, keepTokenHash string) error {
+	if err := validatePassword(newPassword); err != nil {
+		return err
+	}
+	var currentHash string
+	err := db.pool.QueryRow(ctx, `
+		SELECT u.password_hash
+		FROM users u
+		JOIN permission_subjects ps ON ps.user_id=u.id
+		WHERE u.id=$1 AND ps.status='active'
+	`, userID).Scan(&currentHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(currentPassword)) != nil {
+		return ErrInvalidCurrentPass
+	}
+	nextHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
+		UPDATE users
+		SET password_hash=$2, updated_at=$3
+		WHERE id=$1
+	`, userID, string(nextHash), NowMS())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrUserNotFound
+	}
+	if keepTokenHash == "" {
+		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
+	} else {
+		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, userID, keepTokenHash)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func createUserTx(ctx context.Context, tx pgx.Tx, input CreateUserInput) (string, error) {

@@ -5,12 +5,17 @@
       <nav>
         <router-link to="/dashboard/projects">项目</router-link>
         <router-link to="/dashboard/search">搜索</router-link>
+        <router-link to="/dashboard/profile">账号</router-link>
         <template v-if="canUseAdmin">
           <router-link to="/admin/projects">项目管理</router-link>
           <router-link to="/admin/users">用户</router-link>
           <router-link to="/admin/backup">备份</router-link>
         </template>
       </nav>
+      <div class="sidebar-account" v-if="me">
+        <div class="sidebar-name">{{ me.display_name }}</div>
+        <button type="button" @click="signOut">退出登录</button>
+      </div>
     </aside>
     <main class="content">
       <slot />
@@ -20,9 +25,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { getMe, type User } from '@/api'
+import { useRouter } from 'vue-router'
+import { getMe, logout, type User } from '@/api'
 
 const me = ref<User | null>(null)
+const router = useRouter()
 
 const canUseAdmin = computed(() =>
   Boolean(
@@ -39,4 +46,9 @@ onMounted(async () => {
     me.value = null
   }
 })
+
+async function signOut() {
+  await logout()
+  await router.push('/login')
+}
 </script>

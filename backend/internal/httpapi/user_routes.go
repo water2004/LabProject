@@ -67,6 +67,54 @@ func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor 
 	util.JSON(w, http.StatusOK, map[string]any{"items": users})
 }
 
+func (r *Router) updateMe(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	if err := actor.Require("account.update.self"); err != nil {
+		util.Error(w, err)
+		return
+	}
+	var input struct {
+		Email       *string `json:"email"`
+		DisplayName *string `json:"display_name"`
+	}
+	if err := util.DecodeJSON(req, &input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	user, err := r.db.UpdateOwnAccount(req.Context(), actor.UserID, input.Email, input.DisplayName)
+	if err != nil {
+		util.Error(w, userHTTPError(err))
+		return
+	}
+	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.update_self", actor.UserID, "")
+	util.JSON(w, http.StatusOK, user)
+}
+
+func (r *Router) changeMyPassword(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	if err := actor.Require("account_password.update.self"); err != nil {
+		util.Error(w, err)
+		return
+	}
+	cookie, err := req.Cookie("access_token")
+	if err != nil {
+		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "authentication required"})
+		return
+	}
+	var input struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := util.DecodeJSON(req, &input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	if err := r.db.ChangeOwnPassword(req.Context(), actor.UserID, input.CurrentPassword, input.NewPassword, hashToken(cookie.Value)); err != nil {
+		util.Error(w, userHTTPError(err))
+		return
+	}
+	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.change_password", actor.UserID, "")
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (r *Router) createProjectLeader(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	if err := actor.Require("user.create.leader"); err != nil {
 		util.Error(w, err)
@@ -126,6 +174,10 @@ func (r *Router) resetAdminUserPassword(w http.ResponseWriter, req *http.Request
 		return
 	}
 	userID := req.PathValue("user_id")
+	if userID == actor.UserID {
+		util.Error(w, util.HTTPError{Status: http.StatusBadRequest, Detail: "use self password change"})
+		return
+	}
 	var input struct {
 		Password string `json:"password"`
 	}
@@ -155,6 +207,10 @@ func userHTTPError(err error) error {
 		return util.HTTPError{Status: http.StatusBadRequest, Detail: "password must be at least 8 characters"}
 	case errors.Is(err, database.ErrInvalidDisplayName):
 		return util.HTTPError{Status: http.StatusBadRequest, Detail: "display name is required"}
+	case errors.Is(err, database.ErrInvalidCurrentPass):
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "current password is incorrect"}
+	case errors.Is(err, database.ErrNoAccountChanges):
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "no account changes provided"}
 	case errors.Is(err, database.ErrInvalidRole):
 		return util.HTTPError{Status: http.StatusBadRequest, Detail: "invalid user role"}
 	case errors.Is(err, database.ErrInvalidStatus):

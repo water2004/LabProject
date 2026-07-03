@@ -96,6 +96,33 @@ PATCH /v1/users/me
 POST /v1/users/me/password
 ```
 
+`POST /v1/auth/session/refresh` 延长当前 cookie 对应 session 的有效期，返回新的过期时间：
+
+```json
+{
+  "ok": true,
+  "expires_at": 1793232000000
+}
+```
+
+`PATCH /v1/users/me` 允许用户修改自己的姓名和邮箱：
+
+```json
+{
+  "display_name": "张三",
+  "email": "zhangsan@example.com"
+}
+```
+
+`POST /v1/users/me/password` 必须校验当前密码。成功后保留当前 session，踢掉该用户其他 session：
+
+```json
+{
+  "current_password": "OldPassword123",
+  "new_password": "NewPassword123"
+}
+```
+
 管理员用户 API：
 
 ```text
@@ -122,6 +149,8 @@ POST   /v1/admin/users/{user_id}/password
   "status": "disabled"
 }
 ```
+
+`POST /v1/admin/users/{user_id}/password` 用于管理员重置负责人密码，会踢掉目标用户所有 session。管理员不能通过该接口重置自己的密码，自己的密码必须走 `/v1/users/me/password`。
 
 ## 3. 项目 API
 

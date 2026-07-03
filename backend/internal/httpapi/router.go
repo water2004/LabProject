@@ -67,7 +67,10 @@ func (r *Router) routes() {
 	r.mux.HandleFunc("POST /v1/setup/admin", r.setupAdmin)
 	r.mux.HandleFunc("POST /v1/auth/login", r.login)
 	r.mux.HandleFunc("POST /v1/auth/logout", r.auth(r.logout))
+	r.mux.HandleFunc("POST /v1/auth/session/refresh", r.auth(r.refreshSession))
 	r.mux.HandleFunc("GET /v1/users/me", r.auth(r.me))
+	r.mux.HandleFunc("PATCH /v1/users/me", r.auth(r.updateMe))
+	r.mux.HandleFunc("POST /v1/users/me/password", r.auth(r.changeMyPassword))
 	r.mux.HandleFunc("GET /v1/admin/users", r.auth(r.listAdminUsers))
 	r.mux.HandleFunc("POST /v1/admin/users", r.auth(r.createProjectLeader))
 	r.mux.HandleFunc("PATCH /v1/admin/users/{user_id}", r.auth(r.updateAdminUser))
@@ -156,10 +159,39 @@ func (r *Router) logout(w http.ResponseWriter, req *http.Request, actor permissi
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   r.cfg.SecureCookies,
 		MaxAge:   -1,
 		SameSite: http.SameSiteLaxMode,
 	})
 	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (r *Router) refreshSession(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	cookie, err := req.Cookie("access_token")
+	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "authentication required"})
+		return
+	}
+	expiresAt := time.Now().Add(r.cfg.SessionDuration)
+	ok, err := r.db.RefreshSession(req.Context(), actor.UserID, hashToken(cookie.Value), expiresAt.UnixMilli())
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	if !ok {
+		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "invalid session"})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "access_token",
+		Value:    cookie.Value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   r.cfg.SecureCookies,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  expiresAt,
+	})
+	util.JSON(w, http.StatusOK, map[string]any{"ok": true, "expires_at": expiresAt.UnixMilli()})
 }
 
 func (r *Router) me(w http.ResponseWriter, req *http.Request, actor permission.Actor) {

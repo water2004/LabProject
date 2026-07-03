@@ -63,6 +63,18 @@ func (db *DB) DeleteSession(ctx context.Context, tokenHash string) error {
 	return err
 }
 
+func (db *DB) RefreshSession(ctx context.Context, userID, tokenHash string, expiresAt int64) (bool, error) {
+	tag, err := db.pool.Exec(ctx, `
+		UPDATE sessions
+		SET expires_at=$3
+		WHERE token_hash=$1 AND user_id=$2 AND expires_at>$4
+	`, tokenHash, userID, expiresAt, NowMS())
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 func (db *DB) UserIDForSession(ctx context.Context, tokenHash string) (string, error) {
 	var userID string
 	err := db.pool.QueryRow(ctx, `

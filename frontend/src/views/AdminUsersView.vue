@@ -28,11 +28,11 @@
         </el-table-column>
         <el-table-column label="操作" width="220">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openReset(row)">重置密码</el-button>
+            <el-button link type="primary" :disabled="row.id === me?.id" @click="openReset(row)">重置密码</el-button>
             <el-button
               link
               :type="row.status === 'active' ? 'warning' : 'success'"
-              :disabled="row.roles.includes('admin')"
+              :disabled="row.id === me?.id"
               @click="toggleStatus(row)"
             >
               {{ row.status === 'active' ? '禁用' : '启用' }}
@@ -80,6 +80,7 @@ import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import {
   createProjectLeader,
+  getMe,
   listUsers,
   resetUserPassword,
   updateUserStatus,
@@ -87,6 +88,7 @@ import {
 } from '@/api'
 
 const users = ref<User[]>([])
+const me = ref<User | null>(null)
 const loading = ref(false)
 const saving = ref(false)
 const createDialogVisible = ref(false)
@@ -99,7 +101,10 @@ const createForm = reactive({
   password: '',
 })
 
-onMounted(loadUsers)
+onMounted(async () => {
+  me.value = await getMe()
+  await loadUsers()
+})
 
 async function loadUsers() {
   loading.value = true

@@ -2,26 +2,31 @@ package integration
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"encoding/hex"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
+	"labproject/backend/internal/database"
 	"labproject/backend/internal/testutil"
 )
 
 func TestAdminSetupAndLeaderManagement(t *testing.T) {
-	_, handler, _ := testutil.NewTestHandler(t)
+	db, handler, _ := testutil.NewTestHandler(t)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
+	transport := server.Client().Transport
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := server.Client()
-	client.Jar = jar
+	client := &http.Client{Transport: transport, Jar: jar}
 
 	var setupStatus struct {
 		Initialized bool `json:"initialized"`
@@ -48,6 +53,57 @@ func TestAdminSetupAndLeaderManagement(t *testing.T) {
 	if !hasRole(me.Roles, "admin") {
 		t.Fatalf("session user should be admin, got %#v", me.Roles)
 	}
+
+	var updatedMe apiUser
+	patchJSON(t, client, server.URL+"/v1/users/me", map[string]string{
+		"display_name": "Renamed Admin",
+		"email":        "renamed.admin@example.com",
+	}, http.StatusOK, &updatedMe)
+	if updatedMe.DisplayName != "Renamed Admin" || updatedMe.Email != "renamed.admin@example.com" {
+		t.Fatalf("account update mismatch: %#v", updatedMe)
+	}
+
+	var refresh struct {
+		OK        bool  `json:"ok"`
+		ExpiresAt int64 `json:"expires_at"`
+	}
+	postJSON(t, client, server.URL+"/v1/auth/session/refresh", map[string]string{}, http.StatusOK, &refresh)
+	if !refresh.OK || refresh.ExpiresAt == 0 {
+		t.Fatalf("session refresh response mismatch: %#v", refresh)
+	}
+
+	secondCookie := loginCookie(t, &http.Client{Transport: transport}, server.URL+"/v1/auth/login", map[string]string{
+		"email":    "renamed.admin@example.com",
+		"password": "TestAdmin123!",
+	})
+	currentCookie := accessTokenCookie(t, jar, server.URL)
+	if currentCookie.Value == secondCookie.Value {
+		t.Fatal("test setup expected distinct session tokens")
+	}
+	if countSessions(t, db, me.ID) != 2 {
+		t.Fatalf("expected two sessions before password change")
+	}
+
+	postJSON(t, client, server.URL+"/v1/users/me/password", map[string]string{
+		"current_password": "TestAdmin123!",
+		"new_password":     "ChangedAdmin123!",
+	}, http.StatusOK, nil)
+	if countSessions(t, db, me.ID) != 1 {
+		t.Fatalf("expected only current session after password change")
+	}
+	if !sessionExists(t, db, currentCookie.Value) || sessionExists(t, db, secondCookie.Value) {
+		t.Fatalf("password change kept wrong session")
+	}
+	getJSON(t, client, server.URL+"/v1/users/me", http.StatusOK, &me)
+	getJSONWithCookie(t, &http.Client{Transport: transport}, server.URL+"/v1/users/me", secondCookie, http.StatusUnauthorized, nil)
+	postJSON(t, &http.Client{Transport: transport}, server.URL+"/v1/auth/login", map[string]string{
+		"email":    "renamed.admin@example.com",
+		"password": "TestAdmin123!",
+	}, http.StatusUnauthorized, nil)
+	postJSON(t, &http.Client{Transport: transport}, server.URL+"/v1/auth/login", map[string]string{
+		"email":    "renamed.admin@example.com",
+		"password": "ChangedAdmin123!",
+	}, http.StatusOK, nil)
 
 	var leader apiUser
 	postJSON(t, client, server.URL+"/v1/admin/users", map[string]string{
@@ -82,6 +138,44 @@ type apiUser struct {
 	Roles       []string `json:"roles"`
 }
 
+func countSessions(t *testing.T, db *database.DB, userID string) int {
+	t.Helper()
+	var count int
+	if err := db.Pool().QueryRow(context.Background(), `SELECT COUNT(*) FROM sessions WHERE user_id=$1`, userID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func sessionExists(t *testing.T, db *database.DB, token string) bool {
+	t.Helper()
+	var exists bool
+	if err := db.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash=$1)`, tokenHash(token)).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	return exists
+}
+
+func accessTokenCookie(t *testing.T, jar http.CookieJar, rawURL string) *http.Cookie {
+	t.Helper()
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cookie := range jar.Cookies(parsed) {
+		if cookie.Name == "access_token" {
+			return cookie
+		}
+	}
+	t.Fatal("cookie jar missing access_token")
+	return nil
+}
+
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
 func getJSON(t *testing.T, client *http.Client, url string, wantStatus int, out any) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -91,13 +185,61 @@ func getJSON(t *testing.T, client *http.Client, url string, wantStatus int, out 
 	doJSON(t, client, req, wantStatus, out)
 }
 
-func postJSON(t *testing.T, client *http.Client, url string, body any, wantStatus int, out any) {
+func getJSONWithCookie(t *testing.T, client *http.Client, url string, cookie *http.Cookie, wantStatus int, out any) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	doJSON(t, client, req, wantStatus, out)
+}
+
+func loginCookie(t *testing.T, client *http.Client, url string, body any) *http.Cookie {
 	t.Helper()
 	data, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("login status=%d, want=%d", res.StatusCode, http.StatusOK)
+	}
+	for _, cookie := range res.Cookies() {
+		if cookie.Name == "access_token" {
+			return cookie
+		}
+	}
+	t.Fatal("login response missing access_token cookie")
+	return nil
+}
+
+func postJSON(t *testing.T, client *http.Client, url string, body any, wantStatus int, out any) {
+	t.Helper()
+	writeJSON(t, client, http.MethodPost, url, body, wantStatus, out)
+}
+
+func patchJSON(t *testing.T, client *http.Client, url string, body any, wantStatus int, out any) {
+	t.Helper()
+	writeJSON(t, client, http.MethodPatch, url, body, wantStatus, out)
+}
+
+func writeJSON(t *testing.T, client *http.Client, method, url string, body any, wantStatus int, out any) {
+	t.Helper()
+	data, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(method, url, bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,22 @@
+# LabProject development configuration.
+# Environment variables override these values at startup.
+
+server:
+  http_addr: ":8080"
+  secure_cookies: false
+
+database:
+  url: "postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable"
+
+storage:
+  directory: "./storage"
+
+search:
+  index_dir: "./storage/search/projects.bleve"
+
+admin:
+  email: "admin@example.com"
+  password: "ChangeMe123!"
+
+session:
+  duration_hours: 168

@@ -15,7 +15,10 @@ import (
 )
 
 func main() {
-	cfg := config.FromEnv()
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
 	ctx := context.Background()
 
 	db, err := database.Open(ctx, cfg.DatabaseURL)

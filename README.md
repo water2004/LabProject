@@ -39,6 +39,14 @@ HTTP_PORT
 
 ## 开发模式
 
+本项目启动时按以下顺序加载配置：
+
+```text
+内置默认值 -> config.yaml -> 环境变量覆盖
+```
+
+默认会读取项目根目录的 [config.yaml](./config.yaml)。也可以通过 `CONFIG_FILE` 指定其他配置文件。
+
 本项目开发环境默认复用 Element Skin 本机 PostgreSQL：
 
 ```text
@@ -50,6 +58,20 @@ postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable
 ```powershell
 cd D:\LabProject\backend
 go run ./cmd/labproject
+```
+
+常用环境变量覆盖项：
+
+```text
+CONFIG_FILE
+HTTP_ADDR
+DATABASE_URL
+STORAGE_DIR
+SEARCH_INDEX_DIR
+ADMIN_EMAIL
+ADMIN_PASSWORD
+SESSION_DURATION_HOURS
+SECURE_COOKIES
 ```
 
 前端：

@@ -1,0 +1,103 @@
+package auth_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"labproject/backend/internal/database"
+	"labproject/backend/internal/redisstore"
+	"labproject/backend/internal/service/auth"
+	"labproject/backend/internal/testutil"
+)
+
+func TestAuthServiceIssuesActorsRotatesRefreshTokensAndRevokesSessions(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "auth@example.com",
+		Password:    "Auth12345!",
+		DisplayName: "Auth Admin",
+	})
+	if err != nil {
+		t.Fatalf("create auth user: %v", err)
+	}
+	redis := redisstore.NewMemoryStore()
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+
+	if _, _, err := svc.Login(ctx, "auth@example.com", "wrong"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("invalid login error=%v, want ErrInvalidCredentials", err)
+	}
+	loggedIn, session, err := svc.Login(ctx, "AUTH@example.com", "Auth12345!")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if loggedIn.ID != user.ID || session.AccessToken == "" || session.RefreshToken == "" {
+		t.Fatalf("login output mismatch: user=%#v session=%#v", loggedIn, session)
+	}
+	actor, ok, err := svc.ActorForAccess(ctx, session.AccessToken)
+	if err != nil {
+		t.Fatalf("actor for access: %v", err)
+	}
+	if !ok || actor.UserID != user.ID || !actor.Has("project.read.any") {
+		t.Fatalf("actor mismatch: ok=%v actor=%#v", ok, actor)
+	}
+
+	rotated, rotatedUser, err := svc.RotateRefresh(ctx, session.RefreshToken)
+	if err != nil {
+		t.Fatalf("rotate refresh: %v", err)
+	}
+	if rotatedUser.ID != user.ID || rotated.AccessToken == session.AccessToken || rotated.RefreshToken == session.RefreshToken {
+		t.Fatalf("rotated session mismatch: user=%#v session=%#v old=%#v", rotatedUser, rotated, session)
+	}
+	if _, _, err := svc.RotateRefresh(ctx, session.RefreshToken); !errors.Is(err, auth.ErrInvalidRefresh) {
+		t.Fatalf("old refresh error=%v, want ErrInvalidRefresh", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, rotated.AccessToken); err != nil || !ok {
+		t.Fatalf("rotated access should authenticate: ok=%v err=%v", ok, err)
+	}
+
+	if err := svc.RevokeSession(ctx, rotated.AccessToken, rotated.RefreshToken); err != nil {
+		t.Fatalf("revoke session: %v", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, rotated.AccessToken); err != nil || ok {
+		t.Fatalf("revoked access got ok=%v err=%v, want not authenticated", ok, err)
+	}
+	if _, _, err := svc.RotateRefresh(ctx, rotated.RefreshToken); !errors.Is(err, auth.ErrInvalidRefresh) {
+		t.Fatalf("revoked refresh error=%v, want ErrInvalidRefresh", err)
+	}
+}
+
+func TestAuthServiceUsesAuthUserCacheAndInvalidationExactly(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "cache@example.com",
+		Password:    "Cache12345!",
+		DisplayName: "Cache Admin",
+	})
+	if err != nil {
+		t.Fatalf("create cached user: %v", err)
+	}
+	redis := redisstore.NewMemoryStore()
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+	session, err := svc.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("issue session: %v", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, session.AccessToken); err != nil || !ok {
+		t.Fatalf("initial actor ok=%v err=%v", ok, err)
+	}
+	if err := db.UpdateUserStatus(ctx, user.ID, "disabled"); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, session.AccessToken); err != nil || !ok {
+		t.Fatalf("cached active user should still authenticate until invalidated: ok=%v err=%v", ok, err)
+	}
+	if err := svc.InvalidateAuthUser(ctx, user.ID); err != nil {
+		t.Fatalf("invalidate auth user: %v", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, session.AccessToken); err != nil || ok {
+		t.Fatalf("disabled user after invalidation ok=%v err=%v, want not authenticated", ok, err)
+	}
+}

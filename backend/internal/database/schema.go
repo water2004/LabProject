@@ -43,6 +43,61 @@ func (db *DB) Migrate(ctx context.Context) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)`,
+		`CREATE TABLE IF NOT EXISTS projects (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			owner_user_id TEXT NOT NULL REFERENCES users(id),
+			owner_subject_id TEXT NOT NULL REFERENCES permission_subjects(id),
+			status TEXT NOT NULL CHECK(status IN ('active','archived')),
+			storage_key TEXT NOT NULL UNIQUE,
+			sqlite_path TEXT NOT NULL,
+			head_commit_id TEXT NOT NULL DEFAULT '',
+			head_commit_no INTEGER NOT NULL DEFAULT 0,
+			file_count INTEGER NOT NULL DEFAULT 0,
+			member_count INTEGER NOT NULL DEFAULT 0,
+			created_at BIGINT NOT NULL,
+			updated_at BIGINT NOT NULL,
+			archived_at BIGINT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_projects_status_updated ON projects(status, updated_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS project_members (
+			project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			subject_id TEXT NOT NULL REFERENCES permission_subjects(id) ON DELETE CASCADE,
+			user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+			access_level TEXT NOT NULL CHECK(access_level IN ('viewer','editor')),
+			status TEXT NOT NULL CHECK(status IN ('active','revoked')),
+			granted_by_subject_id TEXT REFERENCES permission_subjects(id) ON DELETE SET NULL,
+			created_at BIGINT NOT NULL,
+			updated_at BIGINT NOT NULL,
+			revoked_at BIGINT,
+			PRIMARY KEY(project_id, subject_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_project_members_subject ON project_members(subject_id, status)`,
+		`CREATE INDEX IF NOT EXISTS idx_project_members_project_status ON project_members(project_id, status)`,
+		`CREATE TABLE IF NOT EXISTS search_reindex_jobs (
+			id TEXT PRIMARY KEY,
+			project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+			reason TEXT NOT NULL,
+			status TEXT NOT NULL CHECK(status IN ('pending','running','done','failed')),
+			error_message TEXT NOT NULL DEFAULT '',
+			created_at BIGINT NOT NULL,
+			started_at BIGINT,
+			finished_at BIGINT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_search_reindex_jobs_status_created ON search_reindex_jobs(status, created_at ASC)`,
+		`CREATE TABLE IF NOT EXISTS project_audit_logs (
+			id TEXT PRIMARY KEY,
+			project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+			actor_subject_id TEXT REFERENCES permission_subjects(id) ON DELETE SET NULL,
+			actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+			action TEXT NOT NULL,
+			target_id TEXT NOT NULL DEFAULT '',
+			detail TEXT NOT NULL DEFAULT '',
+			created_at BIGINT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_project_audit_project_created ON project_audit_logs(project_id, created_at DESC)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.pool.Exec(ctx, stmt); err != nil {

@@ -27,6 +27,10 @@ func Error(w http.ResponseWriter, err error) {
 		JSON(w, httpErr.Status, map[string]string{"detail": httpErr.Detail})
 		return
 	}
+	if err != nil && err.Error() == "permission denied" {
+		JSON(w, http.StatusForbidden, map[string]string{"detail": "permission denied"})
+		return
+	}
 	JSON(w, http.StatusInternalServerError, map[string]string{"detail": "internal server error"})
 }
 

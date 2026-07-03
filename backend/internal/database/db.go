@@ -2,11 +2,11 @@ package database
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
+
+	"labproject/backend/internal/util"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -66,7 +66,7 @@ func (db *DB) SeedAdmin(ctx context.Context, email, password string) error {
 	if err != nil {
 		return err
 	}
-	userID := newID("usr")
+	userID := util.NewID("usr")
 	subjectID := "user:" + userID
 	now := NowMS()
 	tx, err := db.pool.Begin(ctx)
@@ -181,12 +181,4 @@ func (db *DB) RolesForUser(ctx context.Context, userID string) ([]string, error)
 		roles = append(roles, role)
 	}
 	return roles, rows.Err()
-}
-
-func newID(prefix string) string {
-	var buf [16]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		panic(err)
-	}
-	return prefix + "_" + hex.EncodeToString(buf[:])
 }

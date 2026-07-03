@@ -11,17 +11,27 @@ import (
 	"labproject/backend/internal/config"
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
+	projectsvc "labproject/backend/internal/service/project"
 	"labproject/backend/internal/util"
 )
 
 type Router struct {
-	cfg config.Config
-	db  *database.DB
-	mux *http.ServeMux
+	cfg      config.Config
+	db       *database.DB
+	projects projectsvc.Service
+	mux      *http.ServeMux
 }
 
 func NewRouter(cfg config.Config, db *database.DB) http.Handler {
-	r := &Router{cfg: cfg, db: db, mux: http.NewServeMux()}
+	r := &Router{
+		cfg: cfg,
+		db:  db,
+		projects: projectsvc.Service{
+			DB:         db,
+			StorageDir: cfg.StorageDir,
+		},
+		mux: http.NewServeMux(),
+	}
 	r.routes()
 	return r.withCORS(r.mux)
 }
@@ -31,6 +41,17 @@ func (r *Router) routes() {
 	r.mux.HandleFunc("POST /v1/auth/login", r.login)
 	r.mux.HandleFunc("POST /v1/auth/logout", r.auth(r.logout))
 	r.mux.HandleFunc("GET /v1/users/me", r.auth(r.me))
+	r.mux.HandleFunc("GET /v1/projects", r.auth(r.listProjects))
+	r.mux.HandleFunc("POST /v1/projects", r.auth(r.createProject))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}", r.auth(r.projectDetail))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/document", r.auth(r.headDocument))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/draft", r.auth(r.draft))
+	r.mux.HandleFunc("PUT /v1/projects/{project_id}/draft", r.auth(r.saveDraft))
+	r.mux.HandleFunc("POST /v1/projects/{project_id}/commits", r.auth(r.commitDocument))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/commits", r.auth(r.listCommits))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/commits/{commit_id}", r.auth(r.commitDetail))
+	r.mux.HandleFunc("GET /v1/projects/{project_id}/commits/{commit_id}/diff", r.auth(r.commitDiff))
+	r.mux.HandleFunc("POST /v1/projects/{project_id}/commits/{commit_id}/rollback", r.auth(r.rollbackCommit))
 }
 
 func (r *Router) health(w http.ResponseWriter, req *http.Request) {

@@ -53,7 +53,15 @@ func Open(path string) (*Index, error) {
 		idx, err = bleve.New(path, mapping)
 	}
 	if err != nil {
-		return nil, err
+		if removeErr := os.RemoveAll(path); removeErr != nil {
+			return nil, removeErr
+		}
+		mapping := bleve.NewIndexMapping()
+		mapping.DefaultAnalyzer = "cjk"
+		idx, err = bleve.New(path, mapping)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &Index{path: path, idx: idx}, nil
 }
@@ -72,6 +80,19 @@ func (i *Index) Index(doc Document) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return i.idx.Index(doc.ProjectID, doc)
+}
+
+func (i *Index) Has(projectID string) (bool, error) {
+	if i == nil || i.idx == nil {
+		return false, nil
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	doc, err := i.idx.Document(projectID)
+	if err != nil {
+		return false, err
+	}
+	return doc != nil, nil
 }
 
 func (i *Index) Search(query string, limit int) ([]Result, error) {

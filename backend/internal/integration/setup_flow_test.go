@@ -10,9 +10,11 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"testing"
 
 	"labproject/backend/internal/database"
+	"labproject/backend/internal/httpapi"
 	"labproject/backend/internal/testutil"
 )
 
@@ -130,12 +132,153 @@ func TestAdminSetupAndLeaderManagement(t *testing.T) {
 	}, http.StatusConflict, nil)
 }
 
+func TestProjectSearchFindsVisibleMarkdown(t *testing.T) {
+	_, handler, _ := testutil.NewTestHandler(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	transport := server.Client().Transport
+
+	adminJar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminClient := &http.Client{Transport: transport, Jar: adminJar}
+	postJSON(t, adminClient, server.URL+"/v1/setup/admin", map[string]string{
+		"display_name": "Search Admin",
+		"email":        "search.admin@example.com",
+		"password":     "SearchAdmin123!",
+	}, http.StatusCreated, nil)
+	var leader apiUser
+	postJSON(t, adminClient, server.URL+"/v1/admin/users", map[string]string{
+		"display_name": "Search Leader",
+		"email":        "search.leader@example.com",
+		"password":     "SearchLeader123!",
+	}, http.StatusCreated, &leader)
+
+	leaderJar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaderClient := &http.Client{Transport: transport, Jar: leaderJar}
+	postJSON(t, leaderClient, server.URL+"/v1/auth/login", map[string]string{
+		"email":    "search.leader@example.com",
+		"password": "SearchLeader123!",
+	}, http.StatusOK, nil)
+
+	var project struct {
+		ID           string `json:"id"`
+		HeadCommitID string `json:"head_commit_id"`
+	}
+	postJSON(t, leaderClient, server.URL+"/v1/projects", map[string]string{
+		"name":             "细胞培养项目",
+		"description":      "search test",
+		"initial_markdown": "# 细胞培养\n包含关键词 mitochondria-search-token\n",
+	}, http.StatusCreated, &project)
+
+	var leaderSearch struct {
+		Items []searchItem `json:"items"`
+	}
+	getJSON(t, leaderClient, server.URL+"/v1/search?q=mitochondria-search-token", http.StatusOK, &leaderSearch)
+	if len(leaderSearch.Items) != 1 || leaderSearch.Items[0].ProjectID != project.ID {
+		t.Fatalf("leader search results mismatch: %#v", leaderSearch.Items)
+	}
+	getJSON(t, leaderClient, server.URL+"/v1/search?q=%E7%BB%86%E8%83%9E", http.StatusOK, &leaderSearch)
+	if len(leaderSearch.Items) != 1 || leaderSearch.Items[0].ProjectID != project.ID {
+		t.Fatalf("leader Chinese search results mismatch: %#v", leaderSearch.Items)
+	}
+
+	var adminSearch struct {
+		Items []searchItem `json:"items"`
+	}
+	getJSON(t, adminClient, server.URL+"/v1/search?q=mitochondria-search-token", http.StatusOK, &adminSearch)
+	if len(adminSearch.Items) != 1 || adminSearch.Items[0].ProjectID != project.ID {
+		t.Fatalf("admin search results mismatch: %#v", adminSearch.Items)
+	}
+}
+
+func TestProjectSearchReindexesExistingProjectWhenIndexIsEmpty(t *testing.T) {
+	db, cfg := testutil.NewTestDB(t)
+	router := httpapi.NewRouterInstance(cfg, db)
+	server := httptest.NewServer(router)
+	transport := server.Client().Transport
+
+	adminJar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminClient := &http.Client{Transport: transport, Jar: adminJar}
+	postJSON(t, adminClient, server.URL+"/v1/setup/admin", map[string]string{
+		"display_name": "Reindex Admin",
+		"email":        "reindex.admin@example.com",
+		"password":     "ReindexAdmin123!",
+	}, http.StatusCreated, nil)
+	postJSON(t, adminClient, server.URL+"/v1/admin/users", map[string]string{
+		"display_name": "Reindex Leader",
+		"email":        "reindex.leader@example.com",
+		"password":     "ReindexLeader123!",
+	}, http.StatusCreated, nil)
+
+	leaderJar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaderClient := &http.Client{Transport: transport, Jar: leaderJar}
+	postJSON(t, leaderClient, server.URL+"/v1/auth/login", map[string]string{
+		"email":    "reindex.leader@example.com",
+		"password": "ReindexLeader123!",
+	}, http.StatusOK, nil)
+	var project struct {
+		ID string `json:"id"`
+	}
+	postJSON(t, leaderClient, server.URL+"/v1/projects", map[string]string{
+		"name":             "既有项目",
+		"description":      "reindex test",
+		"initial_markdown": "# 既有项目\norphan-index-token\n",
+	}, http.StatusCreated, &project)
+	server.Close()
+	if err := router.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.SearchIndexDir = filepath.Join(t.TempDir(), "fresh-search.bleve")
+	router = httpapi.NewRouterInstance(cfg, db)
+	t.Cleanup(func() {
+		if err := router.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	server = httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	transport = server.Client().Transport
+	leaderJar, err = cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaderClient = &http.Client{Transport: transport, Jar: leaderJar}
+	postJSON(t, leaderClient, server.URL+"/v1/auth/login", map[string]string{
+		"email":    "reindex.leader@example.com",
+		"password": "ReindexLeader123!",
+	}, http.StatusOK, nil)
+
+	var res struct {
+		Items []searchItem `json:"items"`
+	}
+	getJSON(t, leaderClient, server.URL+"/v1/search?q=orphan-index-token", http.StatusOK, &res)
+	if len(res.Items) != 1 || res.Items[0].ProjectID != project.ID {
+		t.Fatalf("reindexed search results mismatch: %#v", res.Items)
+	}
+}
+
 type apiUser struct {
 	ID          string   `json:"id"`
 	Email       string   `json:"email"`
 	DisplayName string   `json:"display_name"`
 	Status      string   `json:"status"`
 	Roles       []string `json:"roles"`
+}
+
+type searchItem struct {
+	ProjectID string `json:"project_id"`
 }
 
 func countSessions(t *testing.T, db *database.DB, userID string) int {

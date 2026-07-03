@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -69,9 +69,13 @@ func TestAdminSetupAndLeaderManagement(t *testing.T) {
 		OK        bool  `json:"ok"`
 		ExpiresAt int64 `json:"expires_at"`
 	}
+	oldRefreshCookie := refreshTokenCookie(t, jar, server.URL)
 	postJSON(t, client, server.URL+"/v1/auth/session/refresh", map[string]string{}, http.StatusOK, &refresh)
 	if !refresh.OK || refresh.ExpiresAt == 0 {
 		t.Fatalf("session refresh response mismatch: %#v", refresh)
+	}
+	if refreshTokenExists(t, db, oldRefreshCookie.Value) {
+		t.Fatal("old refresh token should be revoked after rotation")
 	}
 
 	secondCookie := loginCookie(t, &http.Client{Transport: transport}, server.URL+"/v1/auth/login", map[string]string{
@@ -82,19 +86,16 @@ func TestAdminSetupAndLeaderManagement(t *testing.T) {
 	if currentCookie.Value == secondCookie.Value {
 		t.Fatal("test setup expected distinct session tokens")
 	}
-	if countSessions(t, db, me.ID) != 2 {
-		t.Fatalf("expected two sessions before password change")
+	if countRefreshTokens(t, db, me.ID) != 2 {
+		t.Fatalf("expected two refresh tokens before password change")
 	}
 
 	postJSON(t, client, server.URL+"/v1/users/me/password", map[string]string{
 		"current_password": "TestAdmin123!",
 		"new_password":     "ChangedAdmin123!",
 	}, http.StatusOK, nil)
-	if countSessions(t, db, me.ID) != 1 {
-		t.Fatalf("expected only current session after password change")
-	}
-	if !sessionExists(t, db, currentCookie.Value) || sessionExists(t, db, secondCookie.Value) {
-		t.Fatalf("password change kept wrong session")
+	if countRefreshTokens(t, db, me.ID) != 1 {
+		t.Fatalf("expected only current refresh token after password change")
 	}
 	getJSON(t, client, server.URL+"/v1/users/me", http.StatusOK, &me)
 	getJSONWithCookie(t, &http.Client{Transport: transport}, server.URL+"/v1/users/me", secondCookie, http.StatusUnauthorized, nil)
@@ -281,19 +282,19 @@ type searchItem struct {
 	ProjectID string `json:"project_id"`
 }
 
-func countSessions(t *testing.T, db *database.DB, userID string) int {
+func countRefreshTokens(t *testing.T, db *database.DB, userID string) int {
 	t.Helper()
 	var count int
-	if err := db.Pool().QueryRow(context.Background(), `SELECT COUNT(*) FROM sessions WHERE user_id=$1`, userID).Scan(&count); err != nil {
+	if err := db.Pool().QueryRow(context.Background(), `SELECT COUNT(*) FROM site_refresh_tokens WHERE user_id=$1 AND revoked_at IS NULL`, userID).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count
 }
 
-func sessionExists(t *testing.T, db *database.DB, token string) bool {
+func refreshTokenExists(t *testing.T, db *database.DB, token string) bool {
 	t.Helper()
 	var exists bool
-	if err := db.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash=$1)`, tokenHash(token)).Scan(&exists); err != nil {
+	if err := db.Pool().QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM site_refresh_tokens WHERE token_hash=$1 AND revoked_at IS NULL)`, tokenHash(token)).Scan(&exists); err != nil {
 		t.Fatal(err)
 	}
 	return exists
@@ -311,6 +312,21 @@ func accessTokenCookie(t *testing.T, jar http.CookieJar, rawURL string) *http.Co
 		}
 	}
 	t.Fatal("cookie jar missing access_token")
+	return nil
+}
+
+func refreshTokenCookie(t *testing.T, jar http.CookieJar, rawURL string) *http.Cookie {
+	t.Helper()
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cookie := range jar.Cookies(parsed) {
+		if cookie.Name == "refresh_token" {
+			return cookie
+		}
+	}
+	t.Fatal("cookie jar missing refresh_token")
 	return nil
 }
 

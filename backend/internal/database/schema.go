@@ -40,14 +40,16 @@ func (db *DB) Migrate(ctx context.Context) error {
 			created_at BIGINT NOT NULL,
 			PRIMARY KEY(subject_id, role_id)
 		)`,
-		`CREATE TABLE IF NOT EXISTS sessions (
+		`CREATE TABLE IF NOT EXISTS site_refresh_tokens (
 			token_hash TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			expires_at BIGINT NOT NULL,
-			created_at BIGINT NOT NULL
+			created_at BIGINT NOT NULL,
+			rotated_at BIGINT,
+			revoked_at BIGINT
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_site_refresh_tokens_user ON site_refresh_tokens(user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_site_refresh_tokens_expires ON site_refresh_tokens(expires_at)`,
 		`CREATE TABLE IF NOT EXISTS projects (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,

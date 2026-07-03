@@ -14,6 +14,18 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-labproject}"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-labproject}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   backend:
     image: ghcr.io/${GHCR_OWNER:-local}/labproject-backend:latest
     build:
@@ -23,11 +35,19 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       HTTP_ADDR: :8080
       DATABASE_URL: postgres://labproject:labproject@postgres:5432/labproject?sslmode=disable
       STORAGE_DIR: /data
       SEARCH_INDEX_DIR: /data/search/projects.bleve
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-labproject}
+      REDIS_KEY_PREFIX: labproject:
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-30}
+      SESSION_DURATION_HOURS: ${SESSION_DURATION_HOURS:-168}
+      AUTH_CACHE_TTL_SECONDS: ${AUTH_CACHE_TTL_SECONDS:-30}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-ChangeMe123!}
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
@@ -47,4 +67,5 @@ services:
 
 volumes:
   postgres-data:
+  redis-data:
   app-storage:

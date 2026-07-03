@@ -15,4 +15,12 @@ search:
   index_dir: "./storage/search/projects.bleve"
 
 session:
+  access_minutes: 30
   duration_hours: 168
+
+redis:
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+  key_prefix: "labproject:"
+  auth_cache_ttl_seconds: 30

@@ -12,6 +12,7 @@ import (
 	"labproject/backend/internal/config"
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/httpapi"
+	"labproject/backend/internal/redisstore"
 )
 
 func main() {
@@ -31,7 +32,13 @@ func main() {
 		log.Fatalf("migrate database: %v", err)
 	}
 
-	router := httpapi.NewRouter(cfg, db)
+	redis, err := redisstore.Open(ctx, cfg)
+	if err != nil {
+		log.Fatalf("open redis: %v", err)
+	}
+	defer redis.Close()
+
+	router := httpapi.NewRouterWithRedis(cfg, db, redis)
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           router,

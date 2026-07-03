@@ -50,45 +50,6 @@ func NowMS() int64 {
 	return time.Now().UnixMilli()
 }
 
-func (db *DB) CreateSession(ctx context.Context, userID, tokenHash string, expiresAt int64) error {
-	_, err := db.pool.Exec(ctx, `
-		INSERT INTO sessions (token_hash,user_id,expires_at,created_at)
-		VALUES ($1,$2,$3,$4)
-	`, tokenHash, userID, expiresAt, NowMS())
-	return err
-}
-
-func (db *DB) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := db.pool.Exec(ctx, `DELETE FROM sessions WHERE token_hash=$1`, tokenHash)
-	return err
-}
-
-func (db *DB) RefreshSession(ctx context.Context, userID, tokenHash string, expiresAt int64) (bool, error) {
-	tag, err := db.pool.Exec(ctx, `
-		UPDATE sessions
-		SET expires_at=$3
-		WHERE token_hash=$1 AND user_id=$2 AND expires_at>$4
-	`, tokenHash, userID, expiresAt, NowMS())
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
-}
-
-func (db *DB) UserIDForSession(ctx context.Context, tokenHash string) (string, error) {
-	var userID string
-	err := db.pool.QueryRow(ctx, `
-		SELECT s.user_id
-		FROM sessions s
-		JOIN permission_subjects ps ON ps.user_id=s.user_id
-		WHERE s.token_hash=$1 AND s.expires_at>$2 AND ps.status='active'
-	`, tokenHash, NowMS()).Scan(&userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	return userID, err
-}
-
 func (db *DB) AuthenticateUser(ctx context.Context, email, password string) (*User, error) {
 	var userID, passwordHash string
 	err := db.pool.QueryRow(ctx, `

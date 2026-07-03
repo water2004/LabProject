@@ -142,7 +142,7 @@ func (db *DB) UpdateUserStatus(ctx context.Context, userID, status string) error
 		return ErrUserNotFound
 	}
 	if status != "active" {
-		_, err = db.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
+		_, err = db.pool.Exec(ctx, `DELETE FROM site_refresh_tokens WHERE user_id=$1`, userID)
 	}
 	return err
 }
@@ -166,7 +166,7 @@ func (db *DB) ResetUserPassword(ctx context.Context, userID, password string) er
 	if tag.RowsAffected() == 0 {
 		return ErrUserNotFound
 	}
-	_, err = db.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
+	_, err = db.pool.Exec(ctx, `DELETE FROM site_refresh_tokens WHERE user_id=$1`, userID)
 	return err
 }
 
@@ -209,7 +209,7 @@ func (db *DB) UpdateOwnAccount(ctx context.Context, userID string, email, displa
 	return db.UserByID(ctx, userID)
 }
 
-func (db *DB) ChangeOwnPassword(ctx context.Context, userID, currentPassword, newPassword, keepTokenHash string) error {
+func (db *DB) ChangeOwnPassword(ctx context.Context, userID, currentPassword, newPassword, keepRefreshHash string) error {
 	if err := validatePassword(newPassword); err != nil {
 		return err
 	}
@@ -249,10 +249,10 @@ func (db *DB) ChangeOwnPassword(ctx context.Context, userID, currentPassword, ne
 	if tag.RowsAffected() == 0 {
 		return ErrUserNotFound
 	}
-	if keepTokenHash == "" {
-		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
+	if keepRefreshHash == "" {
+		_, err = tx.Exec(ctx, `DELETE FROM site_refresh_tokens WHERE user_id=$1`, userID)
 	} else {
-		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, userID, keepTokenHash)
+		_, err = tx.Exec(ctx, `DELETE FROM site_refresh_tokens WHERE user_id=$1 AND token_hash<>$2`, userID, keepRefreshHash)
 	}
 	if err != nil {
 		return err

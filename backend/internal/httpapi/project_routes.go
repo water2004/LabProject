@@ -111,16 +111,12 @@ func (r *Router) commitDetail(w http.ResponseWriter, req *http.Request, actor pe
 }
 
 func (r *Router) commitDiff(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
-	diff, err := r.projects.Diff(req.Context(), actor, req.PathValue("project_id"), req.PathValue("commit_id"), req.URL.Query().Get("against"))
+	result, err := r.projects.Diff(req.Context(), actor, req.PathValue("project_id"), req.PathValue("commit_id"), req.URL.Query().Get("against"))
 	if err != nil {
 		util.Error(w, err)
 		return
 	}
-	util.JSON(w, http.StatusOK, map[string]string{
-		"target_commit_id": req.PathValue("commit_id"),
-		"base_commit_id":   req.URL.Query().Get("against"),
-		"diff_unified":     diff,
-	})
+	util.JSON(w, http.StatusOK, result)
 }
 
 func (r *Router) rollbackCommit(w http.ResponseWriter, req *http.Request, actor permission.Actor) {

@@ -121,11 +121,25 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 	var diff struct {
 		TargetCommitID string `json:"target_commit_id"`
 		BaseCommitID   string `json:"base_commit_id"`
-		DiffUnified    string `json:"diff_unified"`
+		Blocks         []struct {
+			Op    string   `json:"op"`
+			Lines []string `json:"lines"`
+		} `json:"blocks"`
 	}
 	getJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/commits/"+second.ID+"/diff?against="+initial.ID, http.StatusOK, &diff)
-	if diff.TargetCommitID != second.ID || diff.BaseCommitID != initial.ID || !strings.Contains(diff.DiffUnified, "+# 二版记录") {
-		t.Fatalf("diff response mismatch: %#v", diff)
+	if diff.TargetCommitID != second.ID || diff.BaseCommitID != initial.ID {
+		t.Fatalf("diff ids mismatch: target=%s base=%s", diff.TargetCommitID, diff.BaseCommitID)
+	}
+	foundInsert := false
+	for _, b := range diff.Blocks {
+		for _, l := range b.Lines {
+			if strings.Contains(l, "二版记录") {
+				foundInsert = true
+			}
+		}
+	}
+	if !foundInsert {
+		t.Fatalf("diff response missing '# 二版记录' in blocks: %#v", diff)
 	}
 	expectSearchProjectIDsT(t, ownerClient, server.URL, "secret-beta", created.ID)
 	expectSearchProjectIDsT(t, strangerClient, server.URL, "secret-beta")

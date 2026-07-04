@@ -131,20 +131,20 @@ func (s Service) CommitByID(ctx context.Context, actor permission.Actor, project
 	return commit, err
 }
 
-func (s Service) Diff(ctx context.Context, actor permission.Actor, projectID, commitID, againstID string) (string, error) {
+func (s Service) Diff(ctx context.Context, actor permission.Actor, projectID, commitID, againstID string) (projectstore.DiffResult, error) {
 	project, err := s.Project(ctx, actor, projectID)
 	if err != nil {
-		return "", err
+		return projectstore.DiffResult{}, err
 	}
 	if !s.canReadCommit(actor, project.MyAccessLevel) {
-		return "", permission.ErrForbidden
+		return projectstore.DiffResult{}, permission.ErrForbidden
 	}
 	store, err := projectstore.Open(project.SQLitePath)
 	if err != nil {
-		return "", err
+		return projectstore.DiffResult{}, err
 	}
 	defer store.Close()
-	return store.UnifiedDiff(ctx, commitID, againstID)
+	return store.Diff(ctx, commitID, againstID)
 }
 
 func (s Service) Rollback(ctx context.Context, actor permission.Actor, projectID, targetCommitID string, input CommitInput) (projectstore.Commit, error) {

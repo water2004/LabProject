@@ -17,7 +17,7 @@
           <div class="mt-1 flex items-center gap-2 flex-wrap">
             <span class="badge badge-neutral font-mono text-[11px]">v{{ head?.commit_no || '-' }}</span>
             <span class="badge badge-accent">{{ accessLabel(project?.my_access_level) }}</span>
-            <span v-if="draftState" class="badge" :class="draftBadgeClass">
+            <span v-if="draftState" class="badge" :class="draftBadgeClass" :title="draftTooltip">
               <span class="w-1.5 h-1.5 rounded-full" :class="draftDotClass" />
               {{ draftState }}
             </span>
@@ -47,7 +47,7 @@
     <div v-show="tab === 'document'">
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-[600px]">
         <!-- Editor -->
-        <div class="card overflow-hidden flex flex-col">
+        <div class="card overflow-hidden flex flex-col relative">
           <div class="flex items-center gap-1 px-3 py-2 border-b border-[var(--color-border)] overflow-x-auto scrollbar-none">
             <button v-for="b in toolbarButtons" :key="b.title"
               type="button" :title="b.title"
@@ -63,8 +63,14 @@
             class="flex-1 w-full resize-none p-4 font-mono text-sm leading-relaxed focus:outline-none border-0"
             :style="{ background: 'var(--color-bg)', color: 'var(--color-text)', minHeight: '500px' }"
             @input="queueSave"
-            placeholder="开始编写文档..."
+            @paste="handlePaste"
+            @keydown="handleEditorKeydown"
+            placeholder="开始编写文档...&#10;&#10;支持拖拽或粘贴图片直接上传，Ctrl+S 立即保存"
           />
+          <div v-if="uploadingPaste" class="absolute bottom-3 right-3 flex items-center gap-2 px-3 py-1.5 rounded-md text-xs bg-[var(--color-accent-subtle)] text-[var(--color-accent)]">
+            <span class="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)] animate-pulse"></span>
+            上传粘贴的图片…
+          </div>
         </div>
         <!-- Preview -->
         <div class="card overflow-hidden flex flex-col">
@@ -202,7 +208,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, markRaw, onMounted, ref, watch } from 'vue'
+import { computed, markRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
 import {
@@ -232,7 +238,10 @@ const files = ref<ProjectFile[]>([])
 const members = ref<ProjectMember[]>([])
 const tab = ref('document')
 const draftState = ref('')
+const draftSavedAt = ref<number | null>(null)
 const saveTimer = ref<number | undefined>()
+const savingInFlight = ref(false)
+const uploadingPaste = ref(false)
 const committing = ref(false)
 const commitDialog = ref(false)
 const memberUserId = ref('')
@@ -251,14 +260,20 @@ const renderedMarkdown = computed(() => renderMarkdown(markdown.value))
 const hasChanges = computed(() => markdown.value !== originalMarkdown.value)
 
 const draftBadgeClass = computed(() => {
-  if (draftState.value === '已保存') return 'badge-success'
-  if (draftState.value.includes('保存中') || draftState.value.includes('未保存')) return 'badge-warning'
+  if (draftState.value.startsWith('已保存')) return 'badge-success'
+  if (draftState.value.includes('保存中')) return 'badge-accent'
+  if (draftState.value.includes('未保存') || draftState.value.includes('失败')) return 'badge-warning'
   return 'badge-neutral'
 })
 const draftDotClass = computed(() => {
-  if (draftState.value === '已保存') return 'bg-[var(--color-success)]'
-  if (draftState.value.includes('保存中')) return 'bg-[var(--color-warning)] animate-pulse'
+  if (draftState.value.startsWith('已保存')) return 'bg-[var(--color-success)]'
+  if (draftState.value.includes('保存中')) return 'bg-[var(--color-accent)] animate-pulse'
+  if (draftState.value.includes('失败')) return 'bg-[var(--color-danger)]'
   return 'bg-[var(--color-text-tertiary)]'
+})
+const draftTooltip = computed(() => {
+  if (!draftSavedAt.value) return ''
+  return `最近保存：${new Date(draftSavedAt.value).toLocaleString('zh-CN')}`
 })
 
 const selectedCommit = computed(() =>
@@ -297,9 +312,15 @@ async function load() {
   markdown.value = initial
   originalMarkdown.value = initial
   const draft = await getDraft(projectId.value)
-  if ('dirty' in draft && draft.dirty && draft.base_commit_id === head.value.id) {
-    markdown.value = draft.content_markdown
-    draftState.value = '有未保存的草稿'
+  if ('dirty' in draft && draft.base_commit_id === head.value.id && draft.content_hash) {
+    // Server-side draft exists — restore it.
+    if (draft.content_markdown !== initial) {
+      markdown.value = draft.content_markdown
+      draftState.value = '已恢复远端草稿'
+    } else {
+      draftState.value = '已保存'
+    }
+    draftSavedAt.value = draft.autosaved_at || null
   }
   await loadSecondary()
 }
@@ -338,21 +359,156 @@ function queueSave() {
     draftState.value = ''
     return
   }
-  draftState.value = '保存中'
+  draftState.value = '未保存'
   window.clearTimeout(saveTimer.value)
-  saveTimer.value = window.setTimeout(async () => {
-    if (!head.value) return
-    try {
-      await saveDraft(projectId.value, { base_commit_id: head.value.id, content_markdown: markdown.value })
-      draftState.value = '已保存'
-    } catch {
-      draftState.value = '保存失败'
-    }
-  }, 700)
+  saveTimer.value = window.setTimeout(() => { void flushSave() }, 700)
 }
+
+async function flushSave() {
+  window.clearTimeout(saveTimer.value)
+  saveTimer.value = undefined
+  if (!head.value) return
+  if (markdown.value === originalMarkdown.value) {
+    draftState.value = ''
+    return
+  }
+  if (savingInFlight.value) {
+    // Another save is running; when it finishes, queueSave will retry
+    // because content still differs from what was last persisted.
+    return
+  }
+  savingInFlight.value = true
+  const snapshot = markdown.value
+  draftState.value = '保存中'
+  try {
+    const res = await saveDraft(projectId.value, {
+      base_commit_id: head.value.id,
+      content_markdown: snapshot,
+    })
+    draftSavedAt.value = res.autosaved_at || Date.now()
+    // If user typed more while we were saving, kick off another save.
+    if (markdown.value !== snapshot) {
+      draftState.value = '未保存'
+      window.setTimeout(() => { void flushSave() }, 200)
+    } else {
+      draftState.value = '已保存'
+    }
+  } catch {
+    draftState.value = '保存失败，重试中'
+    window.setTimeout(() => { void flushSave() }, 3000)
+  } finally {
+    savingInFlight.value = false
+  }
+}
+
+function handleEditorKeydown(e: KeyboardEvent) {
+  // Ctrl/Cmd + S — force save now
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    void flushSave()
+  }
+}
+
+async function handlePaste(e: ClipboardEvent) {
+  const items = e.clipboardData?.items
+  if (!items) return
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue
+    e.preventDefault()
+    const blob = item.getAsFile()
+    if (!blob) return
+    await uploadPastedImage(blob)
+    return
+  }
+}
+
+async function uploadPastedImage(blob: File) {
+  const el = editorRef.value
+  if (!el) return
+  const start = el.selectionStart
+  const end = el.selectionEnd
+
+  // Guess file extension from mime type.
+  const ext = (blob.type.split('/')[1] || 'png').split('+')[0]
+  const filename = `paste-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`
+
+  // Insert a placeholder immediately so cursor position is preserved.
+  const placeholder = `![上传中...](uploading)`
+  markdown.value = markdown.value.substring(0, start) + placeholder + markdown.value.substring(end)
+
+  uploadingPaste.value = true
+  try {
+    const record = await uploadFile(projectId.value, blob, filename)
+    const link = `/v1/projects/${projectId.value}/files/${record.id}/download`
+    const alt = record.original_name || filename
+    const finalMd = `![${alt}](${link})`
+    markdown.value = markdown.value.replace(placeholder, finalMd)
+    // Move cursor after the inserted markdown
+    requestAnimationFrame(() => {
+      el.focus()
+      const pos = start + finalMd.length
+      el.selectionStart = el.selectionEnd = pos
+    })
+    // Refresh files list so it shows up in the Files tab too.
+    files.value = await listFiles(projectId.value)
+    queueSave()
+    ElMessage.success('图片已上传')
+  } catch {
+    markdown.value = markdown.value.replace(placeholder, '')
+    ElMessage.error('图片上传失败')
+  } finally {
+    uploadingPaste.value = false
+  }
+}
+
+// Reload draft when user comes back to the tab (multi-device sync).
+async function handleVisibility() {
+  if (document.visibilityState !== 'visible') return
+  if (!head.value) return
+  // Don't clobber unsaved local changes.
+  if (savingInFlight.value) return
+  if (markdown.value !== originalMarkdown.value && draftState.value !== '已保存') return
+  try {
+    const draft = await getDraft(projectId.value)
+    if ('dirty' in draft && draft.base_commit_id === head.value.id && draft.content_hash) {
+      if (draft.content_markdown !== markdown.value) {
+        markdown.value = draft.content_markdown
+        draftSavedAt.value = draft.autosaved_at || null
+        draftState.value = '已同步远端草稿'
+      }
+    }
+  } catch { /* ignore transient errors */ }
+}
+
+// Warn if there are unsaved changes when the user tries to leave.
+function handleBeforeUnload(e: BeforeUnloadEvent) {
+  if (savingInFlight.value || draftState.value === '未保存' || draftState.value.includes('失败')) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibility)
+  window.addEventListener('beforeunload', handleBeforeUnload)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', handleVisibility)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+  // Try one last save synchronously if there are pending changes.
+  if (markdown.value !== originalMarkdown.value) {
+    void flushSave()
+  }
+})
 
 async function submitCommit() {
   if (!head.value) return
+  // Cancel any pending debounced save — we'll write the final content
+  // as part of the commit itself.
+  window.clearTimeout(saveTimer.value)
+  saveTimer.value = undefined
   committing.value = true
   try {
     head.value = await commitDocument(projectId.value, {
@@ -364,6 +520,7 @@ async function submitCommit() {
     commitMessage.value = ''
     commitDialog.value = false
     draftState.value = ''
+    draftSavedAt.value = null
     ElMessage.success('已提交')
     await loadSecondary()
   } catch { ElMessage.error('提交失败，可能存在版本冲突') } finally { committing.value = false }

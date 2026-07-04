@@ -65,9 +65,9 @@ export async function listFiles(projectId: string) {
   return res.data.items ?? []
 }
 
-export async function uploadFile(projectId: string, file: File) {
+export async function uploadFile(projectId: string, file: File | Blob, filename?: string) {
   const form = new FormData()
-  form.append('file', file)
+  form.append('file', file, filename)
   const res = await api.post<ProjectFile>(`/projects/${projectId}/files`, form)
   return res.data
 }

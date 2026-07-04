@@ -71,6 +71,37 @@ func (s Service) CreateProject(ctx context.Context, actor permission.Actor, inpu
 	return project, nil
 }
 
+// SetProjectStatus archives or unarchives a project. Requires project.archive.any
+// for admins, project.archive.owned for the owner.
+func (s Service) SetProjectStatus(ctx context.Context, actor permission.Actor, projectID, status string) error {
+	if status != "active" && status != "archived" {
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "status must be 'active' or 'archived'"}
+	}
+	project, err := s.Project(ctx, actor, projectID)
+	if err != nil {
+		return err
+	}
+	if !s.canArchive(actor, project) {
+		return permission.ErrForbidden
+	}
+	if err := s.DB.UpdateProjectStatus(ctx, projectID, status); err != nil {
+		return err
+	}
+	action := "project.archive"
+	if status == "active" {
+		action = "project.unarchive"
+	}
+	_ = s.DB.AddAudit(ctx, projectID, actor.SubjectID, actor.UserID, action, projectID, status)
+	return nil
+}
+
+func (s Service) canArchive(actor permission.Actor, project database.Project) bool {
+	if actor.Has("project.archive.any") {
+		return true
+	}
+	return project.OwnerUserID == actor.UserID && actor.Has("project.archive.owned")
+}
+
 func (s Service) Project(ctx context.Context, actor permission.Actor, projectID string) (database.Project, error) {
 	project, err := s.DB.ProjectByID(ctx, projectID)
 	if err != nil {

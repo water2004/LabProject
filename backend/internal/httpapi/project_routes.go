@@ -62,6 +62,21 @@ func (r *Router) createProject(w http.ResponseWriter, req *http.Request, actor p
 	util.JSON(w, http.StatusCreated, project)
 }
 
+func (r *Router) updateProjectStatus(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	var input struct {
+		Status string `json:"status"`
+	}
+	if err := util.DecodeJSON(req, &input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	if err := r.projects.SetProjectStatus(req.Context(), actor, req.PathValue("project_id"), input.Status); err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (r *Router) projectDetail(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	project, err := r.projects.Project(req.Context(), actor, req.PathValue("project_id"))
 	if err != nil {
@@ -234,6 +249,12 @@ func (r *Router) listFiles(w http.ResponseWriter, req *http.Request, actor permi
 }
 
 func (r *Router) uploadFile(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	projectID := req.PathValue("project_id")
+	// Reject viewers before we buffer up to 64 MiB of body just to say no.
+	if err := r.projects.CheckCanUpload(req.Context(), actor, projectID); err != nil {
+		util.Error(w, err)
+		return
+	}
 	if err := req.ParseMultipartForm(64 << 20); err != nil {
 		util.Error(w, util.HTTPError{Status: http.StatusBadRequest, Detail: "invalid multipart form"})
 		return
@@ -244,7 +265,6 @@ func (r *Router) uploadFile(w http.ResponseWriter, req *http.Request, actor perm
 		return
 	}
 	defer file.Close()
-	projectID := req.PathValue("project_id")
 	record, err := r.projects.UploadFile(req.Context(), actor, projectID, header.Filename, header.Header.Get("Content-Type"), file)
 	if err != nil {
 		util.Error(w, err)

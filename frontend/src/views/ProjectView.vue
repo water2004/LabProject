@@ -17,6 +17,9 @@
           <div class="mt-1 flex items-center gap-2 flex-wrap">
             <span class="badge badge-neutral font-mono text-[11px]">v{{ head?.commit_no || '-' }}</span>
             <span class="badge badge-accent">{{ accessLabel(project?.my_access_level) }}</span>
+            <span v-if="project?.status === 'archived'" class="badge badge-warning">
+              <el-icon :size="10" class="mr-0.5"><Box /></el-icon>已归档
+            </span>
             <span v-if="draftState" class="badge" :class="draftBadgeClass" :title="draftTooltip">
               <span class="w-1.5 h-1.5 rounded-full" :class="draftDotClass" />
               {{ draftState }}
@@ -25,9 +28,29 @@
           <p v-if="project?.description" class="mt-2 text-sm text-[var(--color-text-secondary)]">{{ project.description }}</p>
         </div>
         <div v-if="tab === 'document'" class="flex items-center gap-2 shrink-0">
+          <el-dropdown v-if="canArchiveProject" trigger="click" @command="onProjectCommand">
+            <el-button plain>
+              <el-icon><More /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-if="project?.status !== 'archived'"
+                  command="archive"
+                >
+                  <el-icon><Box /></el-icon>
+                  <span>归档项目</span>
+                </el-dropdown-item>
+                <el-dropdown-item v-else command="unarchive">
+                  <el-icon><FolderOpened /></el-icon>
+                  <span>取消归档</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <template v-if="mode === 'read'">
             <el-button
-              :disabled="!head || !canEditDocument"
+              :disabled="!head || !canEditDocument || project?.status === 'archived'"
               @click="enterEditMode"
             >
               <el-icon class="mr-1"><EditPen /></el-icon>{{ hasDraftOnLoad ? '继续编辑' : '编辑' }}
@@ -151,8 +174,9 @@
 
     <!-- Files tab -->
     <div v-show="tab === 'files'">
-      <!-- Drop zone -->
+      <!-- Drop zone (upload permission required) -->
       <div
+        v-if="canUploadFile"
         class="mb-4 relative rounded-lg border-2 border-dashed transition-colors"
         :class="fileDragActive
           ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)]'
@@ -328,7 +352,7 @@ import { computed, markRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
 import {
-  ArrowLeft, Check, Close, Upload, Plus, Delete, View, InfoFilled,
+  ArrowLeft, Check, Close, Upload, Plus, Delete, View, InfoFilled, Box, FolderOpened,
   EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document,
 } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
@@ -339,7 +363,7 @@ import Avatar from '@/components/common/Avatar.vue'
 import { renderMarkdown } from '@/markdown'
 import {
   addMember, commitDocument, discardDraft, getCommitDiff, getDocument, getDraft, getProject,
-  listCommits, listFiles, listMembers, rollbackCommit, saveDraft, uploadFile,
+  listCommits, listFiles, listMembers, rollbackCommit, saveDraft, updateProjectStatus, uploadFile,
   type Commit, type Project, type ProjectFile, type ProjectMember,
 } from '@/api'
 
@@ -393,8 +417,17 @@ const diffLoading = ref(false)
 const renderedMarkdown = computed(() => renderMarkdown(markdown.value))
 const hasChanges = computed(() => markdown.value !== originalMarkdown.value)
 const canEditDocument = computed(() => {
+  if (project.value?.status === 'archived') return false
   const level = project.value?.my_access_level
-  return level === 'owner' || level === 'editor'
+  // Admin sees my_access_level === 'admin' when they have project.read.any,
+  // which is granted alongside project_document.update.any on the admin role.
+  return level === 'owner' || level === 'editor' || level === 'admin'
+})
+// Same rule for file uploads — viewers can only download.
+const canUploadFile = computed(() => canEditDocument.value)
+const canArchiveProject = computed(() => {
+  const level = project.value?.my_access_level
+  return level === 'owner' || level === 'admin'
 })
 
 const draftBadgeClass = computed(() => {
@@ -523,7 +556,12 @@ async function loadMoreFiles() {
 }
 
 function accessLabel(level?: string) {
-  const map: Record<string, string> = { owner: '我负责', editor: '可编辑', viewer: '只读' }
+  const map: Record<string, string> = {
+    owner: '我负责',
+    editor: '可编辑',
+    viewer: '只读',
+    admin: '管理员',
+  }
   return map[level || ''] || (level || '')
 }
 
@@ -769,6 +807,23 @@ function exitEditMode() {
   // read mode reflects what's actually persisted.
   void flushSave()
   mode.value = 'read'
+}
+
+async function onProjectCommand(cmd: string) {
+  if (!project.value) return
+  const nextStatus = cmd === 'archive' ? 'archived' : cmd === 'unarchive' ? 'active' : ''
+  if (!nextStatus) return
+  try {
+    await updateProjectStatus(project.value.id, nextStatus)
+    project.value = { ...project.value, status: nextStatus }
+    ElMessage.success(nextStatus === 'archived' ? '项目已归档' : '项目已取消归档')
+    if (nextStatus === 'archived' && mode.value === 'edit') {
+      // Force back to read mode — an archived project shouldn't be edited.
+      mode.value = 'read'
+    }
+  } catch {
+    ElMessage.error('操作失败')
+  }
 }
 
 async function doDiscardDraft() {

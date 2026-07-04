@@ -19,6 +19,20 @@ import (
 	"labproject/backend/internal/util"
 )
 
+// CheckCanUpload verifies the actor has upload permission for the project
+// without doing any actual upload work — used by handlers to reject
+// unauthorized uploads before the multipart body is buffered.
+func (s Service) CheckCanUpload(ctx context.Context, actor permission.Actor, projectID string) error {
+	project, err := s.Project(ctx, actor, projectID)
+	if err != nil {
+		return err
+	}
+	if !s.canUploadFile(actor, project.MyAccessLevel) {
+		return permission.ErrForbidden
+	}
+	return nil
+}
+
 func (s Service) ListFiles(ctx context.Context, actor permission.Actor, projectID string, limit int, cursor *projectstore.FileCursor) ([]projectstore.FileRecord, error) {
 	project, err := s.Project(ctx, actor, projectID)
 	if err != nil {

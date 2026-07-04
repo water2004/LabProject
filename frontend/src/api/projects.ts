@@ -40,6 +40,10 @@ export async function getProject(projectId: string) {
   return res.data
 }
 
+export async function updateProjectStatus(projectId: string, status: 'active' | 'archived') {
+  return api.patch(`/projects/${projectId}/status`, { status })
+}
+
 export async function getDocument(projectId: string) {
   const res = await api.get<Commit>(`/projects/${projectId}/document`)
   return res.data

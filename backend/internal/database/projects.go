@@ -47,6 +47,29 @@ func (db *DB) UpsertImportedProject(ctx context.Context, project Project) error 
 	return err
 }
 
+// UpdateProjectStatus flips between 'active' and 'archived', maintaining the
+// archived_at timestamp so callers can tell when the archive happened.
+func (db *DB) UpdateProjectStatus(ctx context.Context, projectID, status string) error {
+	if status != "active" && status != "archived" {
+		return errors.New("invalid project status")
+	}
+	now := NowMS()
+	if status == "archived" {
+		_, err := db.pool.Exec(ctx, `
+			UPDATE projects
+			SET status='archived', archived_at=$2, updated_at=$2
+			WHERE id=$1
+		`, projectID, now)
+		return err
+	}
+	_, err := db.pool.Exec(ctx, `
+		UPDATE projects
+		SET status='active', archived_at=NULL, updated_at=$2
+		WHERE id=$1
+	`, projectID, now)
+	return err
+}
+
 func (db *DB) UpdateProjectHead(ctx context.Context, projectID, headCommitID string, headCommitNo int) error {
 	_, err := db.pool.Exec(ctx, `
 		UPDATE projects

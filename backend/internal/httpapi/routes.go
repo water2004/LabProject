@@ -17,6 +17,7 @@ func (r *Router) routes() {
 	r.mux.HandleFunc("GET /v1/projects", r.auth(r.listProjects))
 	r.mux.HandleFunc("POST /v1/projects", r.auth(r.createProject))
 	r.mux.HandleFunc("GET /v1/projects/{project_id}", r.auth(r.projectDetail))
+	r.mux.HandleFunc("PATCH /v1/projects/{project_id}/status", r.auth(r.updateProjectStatus))
 	r.mux.HandleFunc("GET /v1/projects/{project_id}/document", r.auth(r.headDocument))
 	r.mux.HandleFunc("GET /v1/projects/{project_id}/draft", r.auth(r.draft))
 	r.mux.HandleFunc("PUT /v1/projects/{project_id}/draft", r.auth(r.saveDraft))

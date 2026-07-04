@@ -71,7 +71,7 @@ const accent = computed(() => {
 })
 
 const accessLabel = computed(() => {
-  const map: Record<string, string> = { owner: '我负责', editor: '可编辑', viewer: '只读' }
+  const map: Record<string, string> = { owner: '我负责', editor: '可编辑', viewer: '只读', admin: '管理员' }
   return map[props.project.my_access_level] || props.project.my_access_level
 })
 

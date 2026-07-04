@@ -14,6 +14,7 @@ export interface Project {
   name: string
   description: string
   owner_user_id: string
+  owner_subject_id: string
   owner_display_name: string
   status: string
   my_access_level: string
@@ -60,6 +61,12 @@ export interface ProjectMember {
   display_name: string
   access_level: 'viewer' | 'editor'
   created_at: number
+}
+
+export interface UserSummary {
+  id: string
+  email: string
+  display_name: string
 }
 
 export interface PageParams {

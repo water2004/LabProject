@@ -77,6 +77,23 @@ func (r *Router) updateProjectStatus(w http.ResponseWriter, req *http.Request, a
 	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (r *Router) transferProjectOwner(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	var input struct {
+		NewOwnerUserID       string `json:"new_owner_user_id"`
+		KeepOldOwnerAsEditor bool   `json:"keep_old_owner_as_editor"`
+	}
+	if err := util.DecodeJSON(req, &input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	if err := r.projects.TransferOwner(req.Context(), actor, req.PathValue("project_id"),
+		input.NewOwnerUserID, input.KeepOldOwnerAsEditor); err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (r *Router) projectDetail(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	project, err := r.projects.Project(req.Context(), actor, req.PathValue("project_id"))
 	if err != nil {

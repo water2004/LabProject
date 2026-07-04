@@ -71,6 +71,69 @@ func (s Service) CreateProject(ctx context.Context, actor permission.Actor, inpu
 	return project, nil
 }
 
+// TransferOwner hands the project to a different user. The outgoing owner
+// can optionally be kept on as an editor so they don't lose access. Admins
+// pass through .any; owners self-transfer via .owned.
+func (s Service) TransferOwner(ctx context.Context, actor permission.Actor, projectID, newOwnerUserID string, keepOldOwnerAsEditor bool) error {
+	newOwnerUserID = strings.TrimSpace(newOwnerUserID)
+	if newOwnerUserID == "" {
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "new_owner_user_id required"}
+	}
+	project, err := s.Project(ctx, actor, projectID)
+	if err != nil {
+		return err
+	}
+	if !s.canTransfer(actor, project) {
+		return permission.ErrForbidden
+	}
+	if newOwnerUserID == project.OwnerUserID {
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "new owner is already the current owner"}
+	}
+	newOwner, err := s.DB.UserByID(ctx, newOwnerUserID)
+	if err != nil {
+		return err
+	}
+	if newOwner == nil {
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "new owner not found"}
+	}
+	if newOwner.Status != "active" {
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "new owner account is not active"}
+	}
+	// project_leader is the minimum bar to own a project. Admins already
+	// have .any elsewhere so they qualify too.
+	if !hasRole(newOwner.Roles, database.RoleProjectLeader) && !hasRole(newOwner.Roles, database.RoleAdmin) {
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "new owner must be a project leader"}
+	}
+	newOwnerSubjectID := "user:" + newOwner.ID
+	oldOwnerSubjectID := project.OwnerSubjectID
+	if err := s.DB.TransferProjectOwner(ctx, project.ID, newOwner.ID, newOwnerSubjectID,
+		project.OwnerUserID, oldOwnerSubjectID, actor.SubjectID, keepOldOwnerAsEditor); err != nil {
+		return err
+	}
+	detail := newOwner.ID
+	if keepOldOwnerAsEditor {
+		detail += " (kept old owner as editor)"
+	}
+	_ = s.DB.AddAudit(ctx, project.ID, actor.SubjectID, actor.UserID, "project.transfer", newOwner.ID, detail)
+	return nil
+}
+
+func (s Service) canTransfer(actor permission.Actor, project database.Project) bool {
+	if actor.Has("project.transfer.any") {
+		return true
+	}
+	return project.OwnerUserID == actor.UserID && actor.Has("project.transfer.owned")
+}
+
+func hasRole(roles []string, target string) bool {
+	for _, r := range roles {
+		if r == target {
+			return true
+		}
+	}
+	return false
+}
+
 // SetProjectStatus archives or unarchives a project. Requires project.archive.any
 // for admins, project.archive.owned for the owner.
 func (s Service) SetProjectStatus(ctx context.Context, actor permission.Actor, projectID, status string) error {

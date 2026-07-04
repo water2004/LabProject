@@ -75,6 +75,68 @@ type UserCursor struct {
 	ID        string `json:"i"`
 }
 
+// UserSummary is the lightweight shape returned by directory search — enough
+// to render an avatar + name + email in an autocomplete dropdown without
+// dragging roles/permissions along.
+type UserSummary struct {
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+}
+
+// SearchUsers finds active users whose display name or email prefix-matches
+// the query. Only active accounts are returned so admins don't hand a
+// disabled subject to project sharing. Prefix match (rather than substring)
+// keeps the query index-friendly on large tenants and mirrors how most
+// directory pickers behave.
+func (db *DB) SearchUsers(ctx context.Context, query string, limit int) ([]UserSummary, error) {
+	q := strings.TrimSpace(query)
+	if q == "" || limit <= 0 {
+		return []UserSummary{}, nil
+	}
+	if limit > 20 {
+		limit = 20
+	}
+	// LIKE wildcards in raw user input need to be escaped or `%` would match
+	// every user in the tenant. Backslash is our escape char below.
+	esc := likeEscape(q)
+	pattern := esc + "%"
+	rows, err := db.pool.Query(ctx, `
+		SELECT u.id, u.email, u.display_name
+		FROM users u
+		JOIN permission_subjects ps ON ps.user_id = u.id
+		WHERE ps.status = 'active'
+		  AND (u.display_name ILIKE $1 ESCAPE '\'
+		       OR u.email_normalized LIKE $2 ESCAPE '\')
+		ORDER BY u.display_name ASC, u.id ASC
+		LIMIT $3
+	`, pattern, strings.ToLower(pattern), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]UserSummary, 0, limit)
+	for rows.Next() {
+		var u UserSummary
+		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// likeEscape escapes LIKE metacharacters so user-provided text can't be
+// used as wildcards. Backslash is used as the ESCAPE char in the caller.
+func likeEscape(s string) string {
+	replacer := strings.NewReplacer(
+		`\`, `\\`,
+		`%`, `\%`,
+		`_`, `\_`,
+	)
+	return replacer.Replace(s)
+}
+
 func (db *DB) ListUsers(ctx context.Context, limit int, cursor *UserCursor) ([]User, error) {
 	var (
 		rows pgx.Rows

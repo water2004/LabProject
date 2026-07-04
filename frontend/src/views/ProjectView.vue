@@ -28,20 +28,33 @@
           <p v-if="project?.description" class="mt-2 text-sm text-[var(--color-text-secondary)]">{{ project.description }}</p>
         </div>
         <div v-if="tab === 'document'" class="flex items-center gap-2 shrink-0">
-          <el-dropdown v-if="canArchiveProject" trigger="click" @command="onProjectCommand">
+          <el-dropdown v-if="canArchiveProject || canTransferOwner" trigger="click" @command="onProjectCommand">
             <el-button plain>
               <el-icon><More /></el-icon>
             </el-button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item
-                  v-if="project?.status !== 'archived'"
+                  v-if="canTransferOwner"
+                  command="transfer"
+                  :disabled="project?.status === 'archived'"
+                >
+                  <el-icon><Switch /></el-icon>
+                  <span>转让负责人</span>
+                </el-dropdown-item>
+                <el-dropdown-item
+                  v-if="canArchiveProject && project?.status !== 'archived'"
                   command="archive"
+                  divided
                 >
                   <el-icon><Box /></el-icon>
                   <span>归档项目</span>
                 </el-dropdown-item>
-                <el-dropdown-item v-else command="unarchive">
+                <el-dropdown-item
+                  v-if="canArchiveProject && project?.status === 'archived'"
+                  command="unarchive"
+                  divided
+                >
                   <el-icon><FolderOpened /></el-icon>
                   <span>取消归档</span>
                 </el-dropdown-item>
@@ -263,37 +276,93 @@
 
     <!-- Members tab -->
     <div v-show="tab === 'members'">
-      <div class="card p-4 mb-4 flex items-end gap-3 flex-wrap">
-        <div class="flex-1 min-w-[200px]">
-          <label class="text-xs text-[var(--color-text-secondary)] mb-1 block">用户 ID</label>
-          <el-input v-model="memberUserId" placeholder="usr_xxx" />
+      <div v-if="canManageMembers" class="card p-4 mb-4">
+        <div class="flex items-end gap-3 flex-wrap">
+          <div class="flex-1 min-w-[240px]">
+            <label class="text-xs text-[var(--color-text-secondary)] mb-1 block">添加成员</label>
+            <UserSearchSelect
+              v-model="pickedNewMember"
+              :exclude-user-ids="excludedForMemberSearch"
+              placeholder="输入姓名或邮箱搜索用户"
+              class="w-full"
+              @select="onPickNewMember"
+            />
+          </div>
+          <div>
+            <label class="text-xs text-[var(--color-text-secondary)] mb-1 block">权限</label>
+            <el-select v-model="memberAccess" class="!w-32">
+              <el-option label="只读" value="viewer" />
+              <el-option label="可编辑" value="editor" />
+            </el-select>
+          </div>
+          <el-button type="primary" :disabled="!pickedNewMember" @click="submitMember">
+            <el-icon class="mr-1"><Plus /></el-icon>添加
+          </el-button>
         </div>
-        <div>
-          <label class="text-xs text-[var(--color-text-secondary)] mb-1 block">权限</label>
-          <el-select v-model="memberAccess" class="!w-32">
-            <el-option label="只读" value="viewer" />
-            <el-option label="可编辑" value="editor" />
-          </el-select>
-        </div>
-        <el-button type="primary" @click="submitMember">
-          <el-icon class="mr-1"><Plus /></el-icon>添加成员
-        </el-button>
       </div>
-      <div v-if="members.length" class="space-y-2">
+      <div v-else class="card p-4 mb-4 text-sm text-[var(--color-text-secondary)]">
+        仅负责人和管理员可以管理成员。
+      </div>
+
+      <!-- Owner row is shown separately so the transfer action lives close
+           to them and their role is obvious in the list. -->
+      <div v-if="project" class="space-y-2">
+        <div class="card p-4 flex items-center gap-3">
+          <Avatar :name="project.owner_display_name" :seed="project.owner_subject_id || project.owner_user_id" :size="36" />
+          <div class="flex-1 min-w-0">
+            <div class="text-sm font-medium text-[var(--color-text)] truncate">
+              {{ project.owner_display_name }}
+              <span v-if="project.owner_user_id === currentUserId" class="text-xs text-[var(--color-text-tertiary)] ml-1">(我)</span>
+            </div>
+            <div class="text-xs text-[var(--color-text-tertiary)] mt-0.5">负责人</div>
+          </div>
+          <span class="badge badge-accent">负责人</span>
+          <el-button
+            v-if="canTransferOwner"
+            plain
+            size="small"
+            @click="openTransferDialog"
+          >
+            <el-icon class="mr-1"><Switch /></el-icon>转让
+          </el-button>
+        </div>
         <div v-for="m in members" :key="m.subject_id"
              class="card p-4 flex items-center gap-3">
           <Avatar :name="m.display_name" :seed="m.subject_id" :size="36" />
           <div class="flex-1 min-w-0">
-            <div class="text-sm font-medium text-[var(--color-text)] truncate">{{ m.display_name }}</div>
-            <div class="text-xs text-[var(--color-text-tertiary)] mt-0.5">{{ m.user_id }}</div>
+            <div class="text-sm font-medium text-[var(--color-text)] truncate">
+              {{ m.display_name }}
+              <span v-if="m.user_id === currentUserId" class="text-xs text-[var(--color-text-tertiary)] ml-1">(我)</span>
+            </div>
+            <div class="text-xs text-[var(--color-text-tertiary)] mt-0.5">
+              添加于 {{ formatDate(m.created_at) }}
+            </div>
           </div>
-          <span class="badge" :class="m.access_level === 'editor' ? 'badge-success' : 'badge-neutral'">
+          <template v-if="canManageMembers">
+            <el-select
+              :model-value="m.access_level"
+              class="!w-28"
+              @update:model-value="(v: string) => changeMemberAccess(m, v as 'viewer' | 'editor')"
+            >
+              <el-option label="只读" value="viewer" />
+              <el-option label="可编辑" value="editor" />
+            </el-select>
+            <el-button
+              plain
+              size="small"
+              type="danger"
+              @click="revokeMemberRow(m)"
+            >
+              <el-icon><Delete /></el-icon>
+            </el-button>
+          </template>
+          <span v-else class="badge" :class="m.access_level === 'editor' ? 'badge-success' : 'badge-neutral'">
             {{ m.access_level === 'editor' ? '可编辑' : '只读' }}
           </span>
         </div>
-      </div>
-      <div v-else class="card p-12 text-center text-sm text-[var(--color-text-secondary)]">
-        暂无共享成员
+        <div v-if="!members.length" class="card p-8 text-center text-sm text-[var(--color-text-tertiary)]">
+          暂无其他成员
+        </div>
       </div>
     </div>
 
@@ -342,6 +411,46 @@
       </template>
     </el-dialog>
 
+    <!-- Transfer ownership dialog -->
+    <el-dialog v-model="transferDialog" title="转让项目负责人" width="520px" @closed="resetTransferForm">
+      <div class="text-sm text-[var(--color-text)] mb-4">
+        <p>把负责人身份交给另一位用户。转让后：</p>
+        <ul class="list-disc pl-5 mt-2 text-[var(--color-text-secondary)] space-y-1">
+          <li>对方将拥有你现有的全部负责人权限（归档、共享、转让、删除）</li>
+          <li>你的操作将受你的角色权限限制</li>
+        </ul>
+      </div>
+      <el-form label-position="top">
+        <el-form-item label="新负责人">
+          <UserSearchSelect
+            v-model="transferPickedUser"
+            :exclude-user-ids="excludedForTransferSearch"
+            placeholder="搜索用户"
+            class="w-full"
+          />
+          <div class="mt-1 text-xs text-[var(--color-text-tertiary)]">
+            仅可选择拥有项目负责人角色或管理员的用户
+          </div>
+        </el-form-item>
+        <el-form-item v-if="isCurrentUserOwner">
+          <el-checkbox v-model="transferKeepAsEditor">
+            保留我作为该项目的编辑
+          </el-checkbox>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="transferDialog = false">取消</el-button>
+        <el-button
+          type="warning"
+          :loading="transferring"
+          :disabled="!transferPickedUser"
+          @click="doTransfer"
+        >
+          确认转让
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- File preview -->
     <FilePreview :file="previewFileRecord" :project-id="projectId" @close="previewFileRecord = null" />
   </AppShell>
@@ -353,19 +462,22 @@ import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
 import {
   ArrowLeft, Check, Close, Upload, Plus, Delete, View, InfoFilled, Box, FolderOpened,
-  EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document,
+  EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document, Switch,
 } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
 import PageTabs from '@/components/layout/PageTabs.vue'
 import DiffPane from '@/components/project/DiffPane.vue'
 import FilePreview from '@/components/project/FilePreview.vue'
 import Avatar from '@/components/common/Avatar.vue'
+import UserSearchSelect from '@/components/common/UserSearchSelect.vue'
 import { renderMarkdown } from '@/markdown'
 import {
   addMember, commitDocument, discardDraft, getCommitDiff, getDocument, getDraft, getProject,
-  listCommits, listFiles, listMembers, rollbackCommit, saveDraft, updateProjectStatus, uploadFile,
-  type Commit, type Project, type ProjectFile, type ProjectMember,
+  listCommits, listFiles, listMembers, revokeMember, rollbackCommit, saveDraft, transferProjectOwner,
+  updateMember, updateProjectStatus, uploadFile,
+  type Commit, type Project, type ProjectFile, type ProjectMember, type UserSummary,
 } from '@/api'
+import { useSession } from '@/session'
 
 const route = useRoute()
 const projectId = computed(() => route.params.projectId as string)
@@ -400,8 +512,17 @@ const savingInFlight = ref(false)
 const uploadingPaste = ref(false)
 const committing = ref(false)
 const commitDialog = ref(false)
-const memberUserId = ref('')
-const memberAccess = ref('viewer')
+const pickedNewMember = ref<UserSummary | null>(null)
+const memberAccess = ref<'viewer' | 'editor'>('viewer')
+
+// Transfer-owner dialog state.
+const transferDialog = ref(false)
+const transferPickedUser = ref<UserSummary | null>(null)
+const transferKeepAsEditor = ref(true)
+const transferring = ref(false)
+
+const session = useSession()
+const currentUserId = computed(() => session.currentUser.value?.id ?? '')
 const editorRef = ref<HTMLTextAreaElement | null>(null)
 
 const rollbackDialog = ref(false)
@@ -428,6 +549,39 @@ const canUploadFile = computed(() => canEditDocument.value)
 const canArchiveProject = computed(() => {
   const level = project.value?.my_access_level
   return level === 'owner' || level === 'admin'
+})
+// Owner + admin can grant/revoke/change; editors and viewers can only see the list.
+const canManageMembers = computed(() => {
+  const level = project.value?.my_access_level
+  return level === 'owner' || level === 'admin'
+})
+// Only the owner themselves or an admin (with .transfer.any) can hand over
+// the project. Archived projects can't be transferred without unarchiving first.
+const canTransferOwner = computed(() => {
+  if (!project.value || project.value.status === 'archived') return false
+  const level = project.value.my_access_level
+  return level === 'owner' || level === 'admin'
+})
+const isCurrentUserOwner = computed(() => {
+  return project.value?.owner_user_id === currentUserId.value
+})
+
+// User-search dropdowns need to hide people who can't sensibly be picked:
+// yourself, the current owner, and existing members (for the add-member picker).
+const excludedForMemberSearch = computed(() => {
+  const ids = new Set<string>()
+  if (currentUserId.value) ids.add(currentUserId.value)
+  if (project.value?.owner_user_id) ids.add(project.value.owner_user_id)
+  for (const m of members.value) if (m.user_id) ids.add(m.user_id)
+  return [...ids]
+})
+// Transfer picker only excludes the current owner. Existing members
+// (viewer/editor) are valid transfer targets — they become owner and their
+// prior member row is retired server-side.
+const excludedForTransferSearch = computed(() => {
+  const ids = new Set<string>()
+  if (project.value?.owner_user_id) ids.add(project.value.owner_user_id)
+  return [...ids]
 })
 
 const draftBadgeClass = computed(() => {
@@ -811,6 +965,10 @@ function exitEditMode() {
 
 async function onProjectCommand(cmd: string) {
   if (!project.value) return
+  if (cmd === 'transfer') {
+    openTransferDialog()
+    return
+  }
   const nextStatus = cmd === 'archive' ? 'archived' : cmd === 'unarchive' ? 'active' : ''
   if (!nextStatus) return
   try {
@@ -823,6 +981,38 @@ async function onProjectCommand(cmd: string) {
     }
   } catch {
     ElMessage.error('操作失败')
+  }
+}
+
+function openTransferDialog() {
+  resetTransferForm()
+  transferDialog.value = true
+}
+
+function resetTransferForm() {
+  transferPickedUser.value = null
+  transferKeepAsEditor.value = true
+}
+
+async function doTransfer() {
+  if (!project.value || !transferPickedUser.value) return
+  const picked = transferPickedUser.value
+  transferring.value = true
+  try {
+    // Only forward the "keep as editor" flag when the acting user is the
+    // outgoing owner — an admin transferring someone else's project isn't
+    // the one keeping/losing access.
+    const keep = isCurrentUserOwner.value && transferKeepAsEditor.value
+    await transferProjectOwner(project.value.id, picked.id, keep)
+    ElMessage.success('负责人已转让')
+    transferDialog.value = false
+    // Reload the project — my_access_level, owner fields and members all shift.
+    await load()
+  } catch (err: any) {
+    const detail = err?.response?.data?.error || err?.message || ''
+    ElMessage.error(detail ? `转让失败：${detail}` : '转让失败')
+  } finally {
+    transferring.value = false
   }
 }
 
@@ -947,16 +1137,53 @@ function removeJob(id: number) {
   uploadQueue.value = uploadQueue.value.filter((j) => j.id !== id)
 }
 
+function onPickNewMember(_user: UserSummary) {
+  // Reserved for future default-access nudges; today just a hook so callers
+  // can react to the selection if we want to auto-focus the Add button.
+}
+
 async function submitMember() {
-  if (!memberUserId.value.trim()) return
+  const picked = pickedNewMember.value
+  if (!picked) return
   try {
-    await addMember(projectId.value, memberUserId.value, memberAccess.value)
-    ElMessage.success('已添加共享')
-    memberUserId.value = ''
+    await addMember(projectId.value, picked.id, memberAccess.value)
+    ElMessage.success(`已添加 ${picked.display_name}`)
+    pickedNewMember.value = null
     members.value = await listMembers(projectId.value)
-  } catch {
-    ElMessage.error('添加失败，检查用户 ID 是否存在')
+  } catch (err: any) {
+    const detail = err?.response?.data?.error || ''
+    ElMessage.error(detail ? `添加失败：${detail}` : '添加失败')
   }
+}
+
+async function changeMemberAccess(m: ProjectMember, level: 'viewer' | 'editor') {
+  if (m.access_level === level) return
+  try {
+    await updateMember(projectId.value, m.subject_id, level)
+    // Optimistic local update — cheaper than a round-trip refetch just for
+    // one row, and the badge/select need the new value immediately.
+    m.access_level = level
+    ElMessage.success(`已更新为${level === 'editor' ? '可编辑' : '只读'}`)
+  } catch {
+    ElMessage.error('更新失败')
+    // Refetch to resync the row that just flickered.
+    members.value = await listMembers(projectId.value)
+  }
+}
+
+async function revokeMemberRow(m: ProjectMember) {
+  try {
+    await revokeMember(projectId.value, m.subject_id)
+    members.value = members.value.filter((x) => x.subject_id !== m.subject_id)
+    ElMessage.success(`已移除 ${m.display_name}`)
+  } catch {
+    ElMessage.error('移除失败')
+  }
+}
+
+function formatDate(ms: number) {
+  if (!ms) return ''
+  return new Date(ms).toLocaleDateString('zh-CN')
 }
 
 function fileIconComp(mime: string) {

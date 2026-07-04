@@ -214,3 +214,65 @@ func has(items []string, want string) bool {
 	}
 	return false
 }
+
+func TestSearchUsersMatchesNameAndEmailPrefixesAndEscapesWildcards(t *testing.T) {
+	ctx := context.Background()
+	db, _ := testutil.NewTestDB(t)
+
+	// Seed enough variety to catch prefix vs substring, case folding, and
+	// the wildcard-escaping behaviour separately.
+	seed := []database.CreateUserInput{
+		{Email: "Alice@example.com", Password: "Password123!", DisplayName: "Alice Chen", RoleID: database.RoleAdmin},
+		{Email: "alex.wu@example.com", Password: "Password123!", DisplayName: "Alex Wu", RoleID: database.RoleProjectLeader},
+		{Email: "bob@example.com", Password: "Password123!", DisplayName: "Bob Zhao", RoleID: database.RoleProjectLeader},
+	}
+	// Use the initial admin path for the first entry so a permission_subjects row exists.
+	if _, err := db.CreateInitialAdmin(ctx, seed[0]); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
+	for _, in := range seed[1:] {
+		if _, err := db.CreateUser(ctx, in); err != nil {
+			t.Fatalf("seed user %s: %v", in.Email, err)
+		}
+	}
+
+	// Case-insensitive prefix on display_name.
+	results, err := db.SearchUsers(ctx, "al", 10)
+	if err != nil {
+		t.Fatalf("search 'al': %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("search 'al' returned %d results, want 2: %#v", len(results), results)
+	}
+	if !(results[0].DisplayName == "Alex Wu" && results[1].DisplayName == "Alice Chen") &&
+		!(results[0].DisplayName == "Alice Chen" && results[1].DisplayName == "Alex Wu") {
+		t.Fatalf("search 'al' unexpected order: %#v", results)
+	}
+
+	// Email prefix match.
+	results, err = db.SearchUsers(ctx, "bob@", 10)
+	if err != nil {
+		t.Fatalf("search 'bob@': %v", err)
+	}
+	if len(results) != 1 || results[0].Email != "bob@example.com" {
+		t.Fatalf("email search: %#v", results)
+	}
+
+	// Wildcard characters in query must not act as wildcards.
+	results, err = db.SearchUsers(ctx, "%", 10)
+	if err != nil {
+		t.Fatalf("wildcard search: %v", err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("wildcard '%%' should match nothing, got %#v", results)
+	}
+
+	// Blank query returns empty, no error.
+	results, err = db.SearchUsers(ctx, "   ", 10)
+	if err != nil {
+		t.Fatalf("blank search: %v", err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("blank search returned %#v", results)
+	}
+}

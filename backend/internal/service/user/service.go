@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"labproject/backend/internal/database"
+	"labproject/backend/internal/permission"
 	authsvc "labproject/backend/internal/service/auth"
 )
 
@@ -44,6 +45,16 @@ func (s Service) UpdateStatus(ctx context.Context, userID, status string) error 
 		return s.Auth.DeleteAccessTokensByUser(ctx, userID)
 	}
 	return nil
+}
+
+// Search returns a short list of active users whose name or email matches
+// the query. Used by the project-share picker so leaders don't have to
+// memorize opaque user IDs.
+func (s Service) Search(ctx context.Context, actor permission.Actor, query string) ([]database.UserSummary, error) {
+	if err := actor.Require("user.search.directory"); err != nil {
+		return nil, err
+	}
+	return s.DB.SearchUsers(ctx, query, 10)
 }
 
 func (s Service) ResetPassword(ctx context.Context, userID, password string) error {

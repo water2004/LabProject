@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { Page, PageParams, User } from './types'
+import type { Page, PageParams, User, UserSummary } from './types'
 
 export async function getMe() {
   const res = await api.get<User>('/users/me')
@@ -51,4 +51,15 @@ export async function updateUserStatus(userId: string, status: 'active' | 'disab
 
 export async function resetUserPassword(userId: string, password: string) {
   return api.post(`/admin/users/${userId}/password`, { password })
+}
+
+// Lightweight directory lookup used by the share picker and the owner-transfer
+// dialog. Empty queries short-circuit to avoid dumping the whole tenant.
+export async function searchUsers(query: string): Promise<UserSummary[]> {
+  const q = query.trim()
+  if (!q) return []
+  const res = await api.get<{ items: UserSummary[] | null }>('/users/search', {
+    params: { q },
+  })
+  return res.data.items ?? []
 }

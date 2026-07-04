@@ -112,9 +112,26 @@ export async function listMembers(projectId: string) {
   return res.data.items ?? []
 }
 
-export async function addMember(projectId: string, userId: string, accessLevel: string) {
+export async function addMember(projectId: string, userId: string, accessLevel: 'viewer' | 'editor') {
   return api.post(`/projects/${projectId}/members`, {
     user_id: userId,
     access_level: accessLevel,
+  })
+}
+
+export async function updateMember(projectId: string, subjectId: string, accessLevel: 'viewer' | 'editor') {
+  return api.patch(`/projects/${projectId}/members/${subjectId}`, {
+    access_level: accessLevel,
+  })
+}
+
+export async function revokeMember(projectId: string, subjectId: string) {
+  return api.delete(`/projects/${projectId}/members/${subjectId}`)
+}
+
+export async function transferProjectOwner(projectId: string, newOwnerUserId: string, keepOldOwnerAsEditor: boolean) {
+  return api.post(`/projects/${projectId}/transfer`, {
+    new_owner_user_id: newOwnerUserId,
+    keep_old_owner_as_editor: keepOldOwnerAsEditor,
   })
 }

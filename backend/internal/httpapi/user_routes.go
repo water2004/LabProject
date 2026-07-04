@@ -96,6 +96,19 @@ func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor 
 	util.JSON(w, http.StatusOK, util.PageJSON(users, nextCursor, limit))
 }
 
+func (r *Router) searchUsers(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	query := req.URL.Query().Get("q")
+	results, err := r.users.Search(req.Context(), actor, query)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	if results == nil {
+		results = []database.UserSummary{}
+	}
+	util.JSON(w, http.StatusOK, map[string]any{"items": results})
+}
+
 func (r *Router) me(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	user, err := r.db.UserByID(req.Context(), actor.UserID)
 	if err != nil {

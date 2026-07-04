@@ -7,10 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
-	"mime/multipart"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -25,11 +22,7 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 	transport := server.Client().Transport
 
 	adminClient := newTestClient(t, transport)
-	postJSON(t, adminClient, server.URL+"/v1/setup/admin", map[string]string{
-		"display_name": "Flow Admin",
-		"email":        "flow.admin@example.com",
-		"password":     "FlowAdmin123!",
-	}, http.StatusCreated, nil)
+	setupAdminViaAPI(t, adminClient, server.URL, "Flow Admin", "flow.admin@example.com", "FlowAdmin123!")
 	owner := createLeaderViaAPI(t, adminClient, server.URL, "Flow Owner", "flow.owner@example.com")
 	viewer := createLeaderViaAPI(t, adminClient, server.URL, "Flow Viewer", "flow.viewer@example.com")
 	createLeaderViaAPI(t, adminClient, server.URL, "Flow Stranger", "flow.stranger@example.com")
@@ -42,7 +35,7 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 	loginViaAPI(t, strangerClient, server.URL, "flow.stranger@example.com", "Leader123!")
 
 	var created apiProject
-	postJSON(t, ownerClient, server.URL+"/v1/projects", map[string]string{
+	postJSONT(t, ownerClient, server.URL+"/v1/projects", map[string]string{
 		"name":             "流式细胞记录",
 		"description":      "permission integration",
 		"initial_markdown": "# 初始记录\nsecret-alpha\n样品 A\n",
@@ -51,58 +44,60 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 		t.Fatalf("created project mismatch: %#v", created)
 	}
 
-	expectJSONDetail(t, strangerClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID, nil, http.StatusNotFound, "project not found")
-	expectSearchProjectIDs(t, strangerClient, server.URL, "secret-alpha")
+	expectJSONDetailT(t, strangerClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID, nil, http.StatusNotFound, "project not found")
+	expectSearchProjectIDsT(t, strangerClient, server.URL, "secret-alpha")
 
 	var initial apiCommit
-	getJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/document", http.StatusOK, &initial)
+	getJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/document", http.StatusOK, &initial)
 	if initial.CommitNo != 1 || initial.ContentMarkdown != "# 初始记录\nsecret-alpha\n样品 A\n" {
 		t.Fatalf("initial document mismatch: %#v", initial)
 	}
 
-	postJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/members", map[string]string{
+	postJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/members", map[string]string{
 		"user_id":      viewer.ID,
 		"access_level": "viewer",
 	}, http.StatusOK, nil)
 	var members struct {
 		Items []apiMember `json:"items"`
 	}
-	getJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/members", http.StatusOK, &members)
+	getJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/members", http.StatusOK, &members)
 	if len(members.Items) != 1 || members.Items[0].UserID != viewer.ID || members.Items[0].AccessLevel != "viewer" {
 		t.Fatalf("members after viewer share mismatch: %#v", members.Items)
 	}
 
 	var shared apiProject
-	getJSON(t, viewerClient, server.URL+"/v1/projects/"+created.ID, http.StatusOK, &shared)
+	getJSONT(t, viewerClient, server.URL+"/v1/projects/"+created.ID, http.StatusOK, &shared)
 	if shared.MyAccessLevel != "viewer" || shared.ID != created.ID {
 		t.Fatalf("viewer project detail mismatch: %#v", shared)
 	}
-	getJSON(t, viewerClient, server.URL+"/v1/projects/"+created.ID+"/document", http.StatusOK, &initial)
-	expectJSONDetail(t, viewerClient, http.MethodPut, server.URL+"/v1/projects/"+created.ID+"/draft", map[string]string{
+	getJSONT(t, viewerClient, server.URL+"/v1/projects/"+created.ID+"/document", http.StatusOK, &initial)
+	expectJSONDetailT(t, viewerClient, http.MethodPut, server.URL+"/v1/projects/"+created.ID+"/draft", map[string]string{
 		"base_commit_id":   initial.ID,
 		"content_markdown": "# viewer cannot edit\n",
 	}, http.StatusForbidden, "permission denied")
-	expectSearchProjectIDs(t, viewerClient, server.URL, "secret-alpha", created.ID)
+	expectSearchProjectIDsT(t, viewerClient, server.URL, "secret-alpha", created.ID)
 
-	patchJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/members/user:"+viewer.ID, map[string]string{
+	patchJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/members/user:"+viewer.ID, map[string]string{
 		"access_level": "editor",
 	}, http.StatusOK, nil)
-	getJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/members", http.StatusOK, &members)
+	getJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/members", http.StatusOK, &members)
 	if len(members.Items) != 1 || members.Items[0].AccessLevel != "editor" {
 		t.Fatalf("members after editor update mismatch: %#v", members.Items)
 	}
 
 	var draft apiDraft
-	writeJSON(t, viewerClient, http.MethodPut, server.URL+"/v1/projects/"+created.ID+"/draft", map[string]string{
+	data, _ := json.Marshal(map[string]string{
 		"base_commit_id":   initial.ID,
 		"content_markdown": "# 二版记录\nsecret-beta\n样品 B\n",
-	}, http.StatusOK, &draft)
+	})
+	req, _ := viewerClient.newRequest(http.MethodPut, server.URL+"/v1/projects/"+created.ID+"/draft", data)
+	viewerClient.doJSON(t, req, http.StatusOK, &draft)
 	if !draft.Dirty || draft.BaseCommitID != initial.ID || draft.ContentMarkdown != "# 二版记录\nsecret-beta\n样品 B\n" {
 		t.Fatalf("draft mismatch: %#v", draft)
 	}
 
 	var second apiCommit
-	postJSON(t, viewerClient, server.URL+"/v1/projects/"+created.ID+"/commits", map[string]string{
+	postJSONT(t, viewerClient, server.URL+"/v1/projects/"+created.ID+"/commits", map[string]string{
 		"base_commit_id":   initial.ID,
 		"content_markdown": "# 二版记录\nsecret-beta\n样品 B\n",
 		"message":          "viewer update",
@@ -110,7 +105,7 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 	if second.CommitNo != 2 || second.ParentCommitID != initial.ID || second.AuthorUserID != viewer.ID || second.Message != "viewer update" {
 		t.Fatalf("second commit mismatch: %#v", second)
 	}
-	expectJSONDetail(t, viewerClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/commits", map[string]string{
+	expectJSONDetailT(t, viewerClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/commits", map[string]string{
 		"base_commit_id":   initial.ID,
 		"content_markdown": "# stale edit\n",
 		"message":          "stale",
@@ -119,7 +114,7 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 	var commits struct {
 		Items []apiCommit `json:"items"`
 	}
-	getJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/commits", http.StatusOK, &commits)
+	getJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/commits", http.StatusOK, &commits)
 	if len(commits.Items) != 2 || commits.Items[0].ID != second.ID || commits.Items[1].ID != initial.ID {
 		t.Fatalf("commit list mismatch: %#v", commits.Items)
 	}
@@ -128,15 +123,15 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 		BaseCommitID   string `json:"base_commit_id"`
 		DiffUnified    string `json:"diff_unified"`
 	}
-	getJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/commits/"+second.ID+"/diff?against="+initial.ID, http.StatusOK, &diff)
+	getJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/commits/"+second.ID+"/diff?against="+initial.ID, http.StatusOK, &diff)
 	if diff.TargetCommitID != second.ID || diff.BaseCommitID != initial.ID || !strings.Contains(diff.DiffUnified, "+# 二版记录") {
 		t.Fatalf("diff response mismatch: %#v", diff)
 	}
-	expectSearchProjectIDs(t, ownerClient, server.URL, "secret-beta", created.ID)
-	expectSearchProjectIDs(t, strangerClient, server.URL, "secret-beta")
+	expectSearchProjectIDsT(t, ownerClient, server.URL, "secret-beta", created.ID)
+	expectSearchProjectIDsT(t, strangerClient, server.URL, "secret-beta")
 
 	var rollback apiCommit
-	postJSON(t, viewerClient, server.URL+"/v1/projects/"+created.ID+"/commits/"+initial.ID+"/rollback", map[string]string{
+	postJSONT(t, viewerClient, server.URL+"/v1/projects/"+created.ID+"/commits/"+initial.ID+"/rollback", map[string]string{
 		"base_commit_id": second.ID,
 		"message":        "restore initial",
 	}, http.StatusCreated, &rollback)
@@ -144,21 +139,21 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 		t.Fatalf("rollback mismatch: %#v", rollback)
 	}
 	var head apiCommit
-	getJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/document", http.StatusOK, &head)
+	getJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/document", http.StatusOK, &head)
 	if head.ID != rollback.ID || head.ContentMarkdown != initial.ContentMarkdown {
 		t.Fatalf("head after rollback mismatch: %#v", head)
 	}
 
 	fileBytes := []byte("immutable upload payload")
 	var uploaded apiProjectFile
-	doMultipartUpload(t, viewerClient, server.URL+"/v1/projects/"+created.ID+"/files", "file", "report.txt", "text/plain", fileBytes, http.StatusCreated, &uploaded)
+	doMultipartUpload(t, viewerClient, server.URL+"/v1/projects/"+created.ID+"/files", "file", "report.txt", fileBytes, http.StatusCreated, &uploaded)
 	if uploaded.OriginalName != "report.txt" || uploaded.SizeBytes != int64(len(fileBytes)) || uploaded.SHA256 != sha256Hex(fileBytes) {
 		t.Fatalf("uploaded file mismatch: %#v", uploaded)
 	}
 	var files struct {
 		Items []apiProjectFile `json:"items"`
 	}
-	getJSON(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/files", http.StatusOK, &files)
+	getJSONT(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/files", http.StatusOK, &files)
 	if len(files.Items) != 1 || files.Items[0].ID != uploaded.ID {
 		t.Fatalf("file list mismatch: %#v", files.Items)
 	}
@@ -170,9 +165,11 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 	backupBytes := doDownload(t, ownerClient, server.URL+"/v1/projects/"+created.ID+"/export", http.StatusOK)
 	assertZipContains(t, backupBytes, "manifest.json", "database/projects.json", "projects/"+created.ID+"/project.sqlite")
 
-	writeJSON(t, ownerClient, http.MethodDelete, server.URL+"/v1/projects/"+created.ID+"/members/user:"+viewer.ID, nil, http.StatusOK, nil)
-	expectJSONDetail(t, viewerClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID, nil, http.StatusNotFound, "project not found")
-	expectSearchProjectIDs(t, viewerClient, server.URL, "secret-alpha")
+	// Revoke viewer membership.
+	req2, _ := ownerClient.newRequest(http.MethodDelete, server.URL+"/v1/projects/"+created.ID+"/members/user:"+viewer.ID, nil)
+	ownerClient.doJSON(t, req2, http.StatusOK, nil)
+	expectJSONDetailT(t, viewerClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID, nil, http.StatusNotFound, "project not found")
+	expectSearchProjectIDsT(t, viewerClient, server.URL, "secret-alpha")
 
 	if _, err := db.Pool().Exec(context.Background(), `DELETE FROM projects WHERE id=$1`, created.ID); err != nil {
 		t.Fatalf("delete project before import: %v", err)
@@ -183,7 +180,7 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 	var importResult struct {
 		ImportedProjects int `json:"imported_projects"`
 	}
-	doMultipartUpload(t, adminClient, server.URL+"/v1/admin/backups/import", "file", "project.zip", "application/zip", backupBytes, http.StatusOK, &importResult)
+	doMultipartUpload(t, adminClient, server.URL+"/v1/admin/backups/import", "file", "project.zip", backupBytes, http.StatusOK, &importResult)
 	if importResult.ImportedProjects != 1 {
 		t.Fatalf("import result mismatch: %#v", importResult)
 	}
@@ -235,50 +232,12 @@ type apiProjectFile struct {
 	SHA256       string `json:"sha256"`
 }
 
-func newTestClient(t *testing.T, transport http.RoundTripper) *http.Client {
-	t.Helper()
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &http.Client{Transport: transport, Jar: jar}
-}
-
-func createLeaderViaAPI(t *testing.T, client *http.Client, baseURL, displayName, email string) apiUser {
-	t.Helper()
-	var user apiUser
-	postJSON(t, client, baseURL+"/v1/admin/users", map[string]string{
-		"display_name": displayName,
-		"email":        email,
-		"password":     "Leader123!",
-	}, http.StatusCreated, &user)
-	if !hasRole(user.Roles, "project_leader") {
-		t.Fatalf("created user roles=%#v, want project_leader", user.Roles)
-	}
-	return user
-}
-
-func loginViaAPI(t *testing.T, client *http.Client, baseURL, email, password string) {
-	t.Helper()
-	var out struct {
-		UserID      string   `json:"user_id"`
-		Permissions []string `json:"permissions"`
-	}
-	postJSON(t, client, baseURL+"/v1/auth/login", map[string]string{
-		"email":    email,
-		"password": password,
-	}, http.StatusOK, &out)
-	if out.UserID == "" || len(out.Permissions) == 0 {
-		t.Fatalf("login response missing exact auth data: %#v", out)
-	}
-}
-
-func expectSearchProjectIDs(t *testing.T, client *http.Client, baseURL, q string, wantIDs ...string) {
+func expectSearchProjectIDsT(t *testing.T, c *testClient, baseURL, q string, wantIDs ...string) {
 	t.Helper()
 	var res struct {
 		Items []searchItem `json:"items"`
 	}
-	getJSON(t, client, baseURL+"/v1/search?q="+q, http.StatusOK, &res)
+	getJSONT(t, c, baseURL+"/v1/search?q="+q, http.StatusOK, &res)
 	if len(res.Items) != len(wantIDs) {
 		t.Fatalf("search %q result count=%d, want=%d: %#v", q, len(res.Items), len(wantIDs), res.Items)
 	}
@@ -287,76 +246,6 @@ func expectSearchProjectIDs(t *testing.T, client *http.Client, baseURL, q string
 			t.Fatalf("search %q result[%d]=%q, want=%q: %#v", q, i, res.Items[i].ProjectID, wantID, res.Items)
 		}
 	}
-}
-
-func expectJSONDetail(t *testing.T, client *http.Client, method, url string, body any, wantStatus int, wantDetail string) {
-	t.Helper()
-	var out struct {
-		Detail string `json:"detail"`
-	}
-	writeJSON(t, client, method, url, body, wantStatus, &out)
-	if out.Detail != wantDetail {
-		t.Fatalf("%s %s detail=%q, want=%q", method, url, out.Detail, wantDetail)
-	}
-}
-
-func doMultipartUpload(t *testing.T, client *http.Client, url, field, filename, contentType string, data []byte, wantStatus int, out any) {
-	t.Helper()
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreateFormFile(field, filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := part.Write(data); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequest(http.MethodPost, url, &body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	if contentType != "" {
-		req.Header.Set("X-Test-Content-Type", contentType)
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != wantStatus {
-		raw, _ := io.ReadAll(res.Body)
-		t.Fatalf("POST %s status=%d, want=%d body=%s", req.URL.Path, res.StatusCode, wantStatus, string(raw))
-	}
-	if out != nil {
-		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func doDownload(t *testing.T, client *http.Client, url string, wantStatus int) []byte {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.StatusCode != wantStatus {
-		t.Fatalf("GET %s status=%d, want=%d body=%s", req.URL.Path, res.StatusCode, wantStatus, string(data))
-	}
-	return data
 }
 
 func sha256Hex(data []byte) string {

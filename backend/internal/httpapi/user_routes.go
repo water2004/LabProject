@@ -47,11 +47,15 @@ func (r *Router) setupAdmin(w http.ResponseWriter, req *http.Request) {
 		util.Error(w, userHTTPError(err))
 		return
 	}
-	if err := r.startSession(w, req, user); err != nil {
+	accessToken, err := r.startSession(w, req, user)
+	if err != nil {
 		util.Error(w, err)
 		return
 	}
-	util.JSON(w, http.StatusCreated, map[string]any{"user": user})
+	util.JSON(w, http.StatusCreated, map[string]any{
+		"user":         user,
+		"access_token": accessToken,
+	})
 }
 
 func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
@@ -107,16 +111,8 @@ func (r *Router) changeMyPassword(w http.ResponseWriter, req *http.Request, acto
 		util.Error(w, err)
 		return
 	}
-	accessCookie, err := req.Cookie("access_token")
-	if err != nil {
-		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "authentication required"})
-		return
-	}
-	refreshCookie, err := req.Cookie("refresh_token")
-	if err != nil {
-		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "authentication required"})
-		return
-	}
+	accessToken := bearerToken(req)
+	refreshToken := cookieValue(req, "refresh_token")
 	var input struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
@@ -125,7 +121,7 @@ func (r *Router) changeMyPassword(w http.ResponseWriter, req *http.Request, acto
 		util.Error(w, err)
 		return
 	}
-	if err := r.users.ChangeOwnPassword(req.Context(), actor.UserID, input.CurrentPassword, input.NewPassword, accessCookie.Value, refreshCookie.Value); err != nil {
+	if err := r.users.ChangeOwnPassword(req.Context(), actor.UserID, input.CurrentPassword, input.NewPassword, accessToken, refreshToken); err != nil {
 		util.Error(w, userHTTPError(err))
 		return
 	}

@@ -45,7 +45,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
-import { changeMyPassword, refreshSession, updateMe, type User } from '@/api'
+import { changeMyPassword, refreshAuth, updateMe, type User } from '@/api'
 import { loadCurrentUser, setCurrentUser } from '@/session'
 
 const me = ref<User | null>(null)
@@ -104,7 +104,7 @@ async function savePassword() {
 async function refreshLogin() {
   refreshing.value = true
   try {
-    await refreshSession()
+    await refreshAuth()
     ElMessage.success('登录状态已刷新')
   } catch {
     ElMessage.error('刷新失败')

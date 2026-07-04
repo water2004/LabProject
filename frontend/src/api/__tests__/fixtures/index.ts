@@ -25,7 +25,7 @@ import {
   updateMe,
   updateUserStatus,
 } from '../../users'
-import { getSetupStatus, login, logout, refreshSession, setupAdmin } from '../../auth'
+import { getSetupStatus, login, logout, refreshAuth, setupAdmin } from '../../auth'
 import { searchProjects } from '../../search'
 import type { ApiCase, MockedApiClient } from './types'
 
@@ -132,20 +132,20 @@ export function createApiCases(): ApiCase[] {
       name: 'login posts exact credentials',
       method: 'post',
       call: () => login('leader@example.com', 'Password123!'),
-      responseData: { ok: true },
+      responseData: { user_id: 'usr_1', permissions: ['project.read.owned'], access_token: 'tok', expires_at: 999 },
       assertRequest: (api) => expect(api.post).toHaveBeenCalledWith('/auth/login', {
         email: 'leader@example.com',
         password: 'Password123!',
       }),
-      assertResult: (result) => expect(result).toEqual({ data: { ok: true } }),
+      assertResult: (result) => expect(result).toEqual({ user_id: 'usr_1', permissions: ['project.read.owned'], access_token: 'tok', expires_at: 999 }),
     },
     {
-      name: 'refreshSession posts exact path and returns data',
+      name: 'refreshAuth posts exact path and returns data',
       method: 'post',
-      call: refreshSession,
-      responseData: { ok: true, expires_at: 123 },
-      assertRequest: (api) => expect(api.post).toHaveBeenCalledWith('/auth/session/refresh'),
-      assertResult: (result) => expect(result).toEqual({ ok: true, expires_at: 123 }),
+      call: refreshAuth,
+      responseData: { ok: true, access_token: 'token', expires_at: 123 },
+      assertRequest: (api) => expect(api.post).toHaveBeenCalledWith('/auth/refresh'),
+      assertResult: (result) => expect(result).toEqual('token'),
     },
     {
       name: 'getSetupStatus gets exact path',
@@ -173,7 +173,7 @@ export function createApiCases(): ApiCase[] {
       call: logout,
       responseData: { ok: true },
       assertRequest: (api) => expect(api.post).toHaveBeenCalledWith('/auth/logout'),
-      assertResult: (result) => expect(result).toEqual({ data: { ok: true } }),
+      assertResult: (result) => expect(result).toBeUndefined(),
     },
     {
       name: 'getMe gets exact profile path',

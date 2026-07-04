@@ -1,12 +1,21 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
+import { getAccessToken, setAccessToken, clearAccessToken } from '@/composables/useAuth'
 
 export const api = axios.create({
   baseURL: '/v1',
-  withCredentials: true,
 })
 
-const noRefreshPaths = ['/auth/login', '/auth/logout', '/auth/session/refresh', '/setup/admin', '/setup/status']
-let refreshPromise: Promise<void> | null = null
+// Attach access token to every request.
+api.interceptors.request.use((config) => {
+  const token = getAccessToken()
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+})
+
+const noRefreshPaths = ['/auth/login', '/auth/logout', '/auth/refresh', '/setup/admin', '/setup/status']
+let refreshPromise: Promise<string> | null = null
 
 interface RetriableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean
@@ -22,9 +31,11 @@ api.interceptors.response.use(
     }
     config._retry = true
     try {
-      await refreshAuthSession()
+      const newToken = await refreshAuthSession()
+      config.headers.Authorization = `Bearer ${newToken}`
       return api(config)
     } catch {
+      clearAccessToken()
       return Promise.reject(error)
     }
   },
@@ -35,11 +46,17 @@ function shouldSkipRefresh(url?: string) {
   return noRefreshPaths.some((path) => url.includes(path))
 }
 
-async function refreshAuthSession() {
+async function refreshAuthSession(): Promise<string> {
   if (!refreshPromise) {
-    refreshPromise = api.post('/auth/session/refresh').then(() => undefined).finally(() => {
-      refreshPromise = null
-    })
+    refreshPromise = api
+      .post<{ ok: boolean; access_token: string; expires_at: number }>('/auth/refresh')
+      .then((res) => {
+        setAccessToken(res.data.access_token, res.data.expires_at)
+        return res.data.access_token
+      })
+      .finally(() => {
+        refreshPromise = null
+      })
   }
   return refreshPromise
 }

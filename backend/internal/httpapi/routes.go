@@ -6,7 +6,7 @@ func (r *Router) routes() {
 	r.mux.HandleFunc("POST /v1/setup/admin", r.setupAdmin)
 	r.mux.HandleFunc("POST /v1/auth/login", r.login)
 	r.mux.HandleFunc("POST /v1/auth/logout", r.auth(r.logout))
-	r.mux.HandleFunc("POST /v1/auth/session/refresh", r.refreshSession)
+	r.mux.HandleFunc("POST /v1/auth/refresh", r.refreshSession)
 	r.mux.HandleFunc("GET /v1/users/me", r.auth(r.me))
 	r.mux.HandleFunc("PATCH /v1/users/me", r.auth(r.updateMe))
 	r.mux.HandleFunc("POST /v1/users/me/password", r.auth(r.changeMyPassword))

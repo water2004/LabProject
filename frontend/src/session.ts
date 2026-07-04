@@ -1,5 +1,7 @@
 import { readonly, ref } from 'vue'
-import { getMe, logout, type User } from '@/api'
+import { getMe, logout as apiLogout } from '@/api'
+import { clearAccessToken } from '@/composables/useAuth'
+import type { User } from '@/api'
 
 const currentUser = ref<User | null>(null)
 let currentUserPromise: Promise<User> | null = null
@@ -44,8 +46,9 @@ export function clearCurrentUser() {
 
 export async function signOut() {
   try {
-    await logout()
+    await apiLogout()
   } finally {
+    clearAccessToken()
     clearCurrentUser()
   }
 }

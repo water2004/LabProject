@@ -25,31 +25,22 @@ func (r *Router) login(w http.ResponseWriter, req *http.Request) {
 		util.Error(w, authHTTPError(err))
 		return
 	}
-	r.setSessionCookies(w, session)
+	r.setRefreshCookie(w, session)
 	util.JSON(w, http.StatusOK, map[string]any{
-		"user_id":     user.ID,
-		"permissions": user.Permissions,
+		"user_id":      user.ID,
+		"permissions":  user.Permissions,
+		"access_token": session.AccessToken,
+		"expires_at":   session.AccessExpiresAt.UnixMilli(),
 	})
 }
 
-func (r *Router) startSession(w http.ResponseWriter, req *http.Request, user *database.User) error {
+func (r *Router) startSession(w http.ResponseWriter, req *http.Request, user *database.User) (string, error) {
 	session, err := r.authService.IssueSession(req.Context(), user.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	r.setSessionCookies(w, session)
-	return nil
-}
-
-func (r *Router) logout(w http.ResponseWriter, req *http.Request, _ permission.Actor) {
-	access := cookieValue(req, "access_token")
-	refresh := cookieValue(req, "refresh_token")
-	if err := r.authService.RevokeSession(req.Context(), access, refresh); err != nil {
-		util.Error(w, err)
-		return
-	}
-	r.clearSessionCookies(w)
-	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+	r.setRefreshCookie(w, session)
+	return session.AccessToken, nil
 }
 
 func (r *Router) refreshSession(w http.ResponseWriter, req *http.Request) {
@@ -63,50 +54,50 @@ func (r *Router) refreshSession(w http.ResponseWriter, req *http.Request) {
 		util.Error(w, authHTTPError(err))
 		return
 	}
-	r.setSessionCookies(w, session)
+	r.setRefreshCookie(w, session)
 	util.JSON(w, http.StatusOK, map[string]any{
 		"ok":                 true,
+		"access_token":       session.AccessToken,
 		"expires_at":         session.AccessExpiresAt.UnixMilli(),
 		"refresh_expires_at": session.RefreshExpiresAt.UnixMilli(),
 		"permissions":        user.Permissions,
 	})
 }
 
-func (r *Router) setSessionCookies(w http.ResponseWriter, session authsvc.Session) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     "access_token",
-		Value:    session.AccessToken,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   r.cfg.SecureCookies,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(time.Until(session.AccessExpiresAt).Seconds()),
-		Expires:  session.AccessExpiresAt,
-	})
+func (r *Router) logout(w http.ResponseWriter, req *http.Request, _ permission.Actor) {
+	access := bearerToken(req)
+	refresh := cookieValue(req, "refresh_token")
+	if err := r.authService.RevokeSession(req.Context(), access, refresh); err != nil {
+		util.Error(w, err)
+		return
+	}
+	r.clearRefreshCookie(w)
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (r *Router) setRefreshCookie(w http.ResponseWriter, session authsvc.Session) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "refresh_token",
 		Value:    session.RefreshToken,
-		Path:     "/",
+		Path:     "/v1",
 		HttpOnly: true,
 		Secure:   r.cfg.SecureCookies,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		MaxAge:   int(time.Until(session.RefreshExpiresAt).Seconds()),
 		Expires:  session.RefreshExpiresAt,
 	})
 }
 
-func (r *Router) clearSessionCookies(w http.ResponseWriter) {
-	for _, name := range []string{"access_token", "refresh_token"} {
-		http.SetCookie(w, &http.Cookie{
-			Name:     name,
-			Value:    "",
-			Path:     "/",
-			HttpOnly: true,
-			Secure:   r.cfg.SecureCookies,
-			MaxAge:   -1,
-			SameSite: http.SameSiteLaxMode,
-		})
-	}
+func (r *Router) clearRefreshCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "refresh_token",
+		Value:    "",
+		Path:     "/v1",
+		HttpOnly: true,
+		Secure:   r.cfg.SecureCookies,
+		MaxAge:   -1,
+		SameSite: http.SameSiteStrictMode,
+	})
 }
 
 func cookieValue(req *http.Request, name string) string {

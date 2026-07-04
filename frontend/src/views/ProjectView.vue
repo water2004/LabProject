@@ -102,13 +102,59 @@
 
     <!-- Files tab -->
     <div v-show="tab === 'files'">
-      <div class="mb-4">
-        <el-upload :auto-upload="false" :on-change="handleFile" :show-file-list="false">
-          <el-button type="primary">
-            <el-icon class="mr-1"><Upload /></el-icon>上传文件
-          </el-button>
-        </el-upload>
+      <!-- Drop zone -->
+      <div
+        class="mb-4 relative rounded-lg border-2 border-dashed transition-colors"
+        :class="fileDragActive
+          ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)]'
+          : 'border-[var(--color-border)] hover:border-[var(--color-border-strong)]'"
+        @dragenter.prevent="fileDragActive = true"
+        @dragover.prevent="fileDragActive = true"
+        @dragleave.prevent="onFileDragLeave"
+        @drop.prevent="onFileDrop"
+      >
+        <div class="flex flex-col items-center justify-center p-8 text-center pointer-events-none">
+          <div class="w-12 h-12 rounded-full flex items-center justify-center mb-3"
+               style="background: var(--color-accent-subtle); color: var(--color-accent);">
+            <el-icon :size="22"><Upload /></el-icon>
+          </div>
+          <p class="text-sm text-[var(--color-text)] mb-1">
+            {{ fileDragActive ? '松开鼠标上传' : '拖拽文件到此处上传' }}
+          </p>
+          <p class="text-xs text-[var(--color-text-tertiary)] mb-3">支持批量上传，单个文件最大 64 MB</p>
+          <div class="pointer-events-auto">
+            <el-upload
+              :auto-upload="false"
+              :show-file-list="false"
+              :on-change="onPickerChange"
+              multiple
+            >
+              <el-button size="small">选择文件</el-button>
+            </el-upload>
+          </div>
+        </div>
       </div>
+
+      <!-- In-progress uploads -->
+      <div v-if="uploadQueue.length" class="mb-4 space-y-1.5">
+        <div
+          v-for="job in uploadQueue" :key="job.id"
+          class="flex items-center gap-3 px-3 py-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-sm"
+        >
+          <div class="shrink-0">
+            <el-icon v-if="job.status === 'done'" :size="14" class="text-[var(--color-success)]"><Check /></el-icon>
+            <el-icon v-else-if="job.status === 'error'" :size="14" class="text-[var(--color-danger)]"><Close /></el-icon>
+            <span v-else class="w-2 h-2 rounded-full inline-block bg-[var(--color-accent)] animate-pulse" />
+          </div>
+          <span class="flex-1 min-w-0 truncate text-[var(--color-text)]">{{ job.name }}</span>
+          <span class="text-xs text-[var(--color-text-tertiary)] shrink-0">
+            <template v-if="job.status === 'done'">已完成</template>
+            <template v-else-if="job.status === 'error'">失败</template>
+            <template v-else>上传中…</template>
+          </span>
+        </div>
+      </div>
+
       <div v-if="files.length" class="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         <button
           v-for="f in files" :key="f.id"
@@ -130,12 +176,8 @@
           </div>
         </button>
       </div>
-      <div v-else class="card p-12 text-center">
-        <div class="w-14 h-14 rounded-full mx-auto flex items-center justify-center mb-3"
-             style="background: var(--color-surface-hover);">
-          <el-icon :size="24" class="text-[var(--color-text-tertiary)]"><FolderOpened /></el-icon>
-        </div>
-        <p class="text-sm text-[var(--color-text-secondary)]">暂无文件，点击上方按钮上传</p>
+      <div v-else-if="!uploadQueue.length" class="text-center text-sm text-[var(--color-text-tertiary)] py-8">
+        暂无文件
       </div>
     </div>
 
@@ -216,7 +258,7 @@ import { computed, markRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
 import {
-  ArrowLeft, Check, Upload, FolderOpened, Plus,
+  ArrowLeft, Check, Close, Upload, Plus,
   EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document,
 } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
@@ -240,6 +282,8 @@ const originalMarkdown = ref('')
 const commitMessage = ref('')
 const commits = ref<Commit[]>([])
 const files = ref<ProjectFile[]>([])
+const fileDragActive = ref(false)
+const uploadQueue = ref<{ id: number; name: string; status: 'uploading' | 'done' | 'error' }[]>([])
 const members = ref<ProjectMember[]>([])
 const tab = ref('document')
 const draftState = ref('')
@@ -612,11 +656,63 @@ async function doRollback() {
   } catch { ElMessage.error('回滚失败') } finally { rolling.value = false }
 }
 
-async function handleFile(upload: UploadFile) {
-  if (!upload.raw) return
-  await uploadFile(projectId.value, upload.raw)
-  ElMessage.success('文件已上传')
+// ---- File upload (drag/drop + picker) ----
+
+// Called by el-upload's picker; upload fires once per selected file.
+async function onPickerChange(upload: UploadFile) {
+  if (upload.raw) await uploadOne(upload.raw)
+}
+
+async function onFileDrop(e: DragEvent) {
+  fileDragActive.value = false
+  const list = e.dataTransfer?.files
+  if (!list || list.length === 0) return
+  // Sequential uploads keep progress readable and avoid slamming the server.
+  for (const file of Array.from(list)) {
+    await uploadOne(file)
+  }
+}
+
+function onFileDragLeave(e: DragEvent) {
+  // dragleave fires when moving between children too; only clear the state
+  // when we've truly left the drop zone.
+  const related = e.relatedTarget as Node | null
+  if (!related || !(e.currentTarget as Node).contains(related)) {
+    fileDragActive.value = false
+  }
+}
+
+interface UploadJob {
+  id: number
+  name: string
+  status: 'uploading' | 'done' | 'error'
+}
+let uploadJobId = 0
+
+async function uploadOne(file: File) {
+  const job: UploadJob = {
+    id: ++uploadJobId,
+    name: file.name,
+    status: 'uploading',
+  }
+  uploadQueue.value.push(job)
+  try {
+    await uploadFile(projectId.value, file)
+    job.status = 'done'
+  } catch {
+    job.status = 'error'
+    ElMessage.error(`${file.name} 上传失败`)
+    // Leave failed jobs visible longer so the user actually notices.
+    setTimeout(() => removeJob(job.id), 6000)
+    return
+  }
+  // Refresh the grid so the newly uploaded file appears immediately.
   files.value = await listFiles(projectId.value)
+  setTimeout(() => removeJob(job.id), 2000)
+}
+
+function removeJob(id: number) {
+  uploadQueue.value = uploadQueue.value.filter((j) => j.id !== id)
 }
 
 async function submitMember() {

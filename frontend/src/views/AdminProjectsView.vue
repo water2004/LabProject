@@ -69,21 +69,39 @@
           @open="openProject"
         />
       </div>
+
+      <LoadMore
+        v-if="projects.length > 0"
+        :has-next="hasNext"
+        :loading="loadingMore"
+        @load="loadMore"
+      />
     </div>
   </AppShell>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import ProjectCard from '@/components/project/ProjectCard.vue'
 import Avatar from '@/components/common/Avatar.vue'
+import LoadMore from '@/components/common/LoadMore.vue'
 import { listProjects, type Project } from '@/api'
+import { useCursorPagination } from '@/composables/useCursorPagination'
 
 const router = useRouter()
-const projects = ref<Project[]>([])
-const loading = ref(false)
+const {
+  items: projects,
+  loading,
+  loadingMore,
+  hasNext,
+  loadFirst,
+  loadMore,
+} = useCursorPagination<Project>({
+  fetchPage: (params) => listProjects(params),
+  pageSize: 30,
+})
 const viewMode = ref<'grouped' | 'all'>('grouped')
 const selectedOwner = ref('')
 
@@ -101,14 +119,12 @@ const selectedProjects = computed(() => {
   return groups.value.find((g) => g.owner === selectedOwner.value)?.projects || []
 })
 
-onMounted(async () => {
-  loading.value = true
-  try {
-    projects.value = await listProjects()
-    if (groups.value.length > 0) selectedOwner.value = groups.value[0].owner
-  } finally {
-    loading.value = false
-  }
+onMounted(loadFirst)
+
+// Pick a default owner once the first page arrives, but don't clobber the
+// user's selection if they've already clicked one.
+watch(groups, (g) => {
+  if (!selectedOwner.value && g.length > 0) selectedOwner.value = g[0].owner
 })
 
 function openProject(project: Project) {

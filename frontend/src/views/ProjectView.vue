@@ -141,8 +141,11 @@
         :head-commit-no="head?.commit_no || 0"
         :diff="currentDiff"
         :diff-loading="diffLoading"
+        :has-next="commitsHasNext"
+        :loading-more="commitsLoadingMore"
         @select="selectCommit"
         @rollback="confirmRollback"
+        @load-more="loadMoreCommits"
       />
     </div>
 
@@ -225,6 +228,13 @@
       <div v-else-if="!uploadQueue.length" class="text-center text-sm text-[var(--color-text-tertiary)] py-8">
         暂无文件
       </div>
+
+      <LoadMore
+        v-if="files.length > 0"
+        :has-next="filesHasNext"
+        :loading="filesLoadingMore"
+        @load="loadMoreFiles"
+      />
     </div>
 
     <!-- Members tab -->
@@ -341,7 +351,16 @@ const markdown = ref('')
 const originalMarkdown = ref('')
 const commitMessage = ref('')
 const commits = ref<Commit[]>([])
+const commitsCursor = ref('')
+const commitsHasNext = ref(false)
+const commitsLoadingMore = ref(false)
+const COMMITS_PAGE_SIZE = 30
+
 const files = ref<ProjectFile[]>([])
+const filesCursor = ref('')
+const filesHasNext = ref(false)
+const filesLoadingMore = ref(false)
+const FILES_PAGE_SIZE = 30
 const fileDragActive = ref(false)
 const uploadQueue = ref<{ id: number; name: string; status: 'uploading' | 'done' | 'error' }[]>([])
 const members = ref<ProjectMember[]>([])
@@ -447,12 +466,60 @@ async function load() {
 }
 
 async function loadSecondary() {
-  commits.value = await listCommits(projectId.value)
+  await Promise.all([
+    reloadCommits(),
+    reloadFiles(),
+  ])
+  try { members.value = await listMembers(projectId.value) } catch { members.value = [] }
+}
+
+async function reloadCommits() {
+  const page = await listCommits(projectId.value, { limit: COMMITS_PAGE_SIZE })
+  commits.value = page.items
+  commitsCursor.value = page.next_cursor
+  commitsHasNext.value = page.has_next
   if (commits.value.length && !selectedCommitId.value) {
     selectedCommitId.value = commits.value[0].id
   }
-  files.value = await listFiles(projectId.value)
-  try { members.value = await listMembers(projectId.value) } catch { members.value = [] }
+}
+
+async function loadMoreCommits() {
+  if (!commitsHasNext.value || commitsLoadingMore.value) return
+  commitsLoadingMore.value = true
+  try {
+    const page = await listCommits(projectId.value, {
+      limit: COMMITS_PAGE_SIZE,
+      cursor: commitsCursor.value,
+    })
+    commits.value = [...commits.value, ...page.items]
+    commitsCursor.value = page.next_cursor
+    commitsHasNext.value = page.has_next
+  } finally {
+    commitsLoadingMore.value = false
+  }
+}
+
+async function reloadFiles() {
+  const page = await listFiles(projectId.value, { limit: FILES_PAGE_SIZE })
+  files.value = page.items
+  filesCursor.value = page.next_cursor
+  filesHasNext.value = page.has_next
+}
+
+async function loadMoreFiles() {
+  if (!filesHasNext.value || filesLoadingMore.value) return
+  filesLoadingMore.value = true
+  try {
+    const page = await listFiles(projectId.value, {
+      limit: FILES_PAGE_SIZE,
+      cursor: filesCursor.value,
+    })
+    files.value = [...files.value, ...page.items]
+    filesCursor.value = page.next_cursor
+    filesHasNext.value = page.has_next
+  } finally {
+    filesLoadingMore.value = false
+  }
 }
 
 function accessLabel(level?: string) {
@@ -611,7 +678,7 @@ async function uploadPastedImage(blob: File) {
       insertAtSelection(finalMd)
     }
     // Refresh files list so it shows up in the Files tab too.
-    files.value = await listFiles(projectId.value)
+    await reloadFiles()
     queueSave()
     ElMessage.success('图片已上传')
   } catch {
@@ -817,7 +884,7 @@ async function uploadOne(file: File) {
     return
   }
   // Refresh the grid so the newly uploaded file appears immediately.
-  files.value = await listFiles(projectId.value)
+  await reloadFiles()
   setTimeout(() => removeJob(job.id), 2000)
 }
 

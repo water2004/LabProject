@@ -39,7 +39,7 @@ func (s Service) ExportFull(ctx context.Context, actor permission.Actor) (string
 	if err := actor.Require("project_backup.export.any"); err != nil {
 		return "", "", err
 	}
-	projects, err := s.DB.ListVisibleProjects(ctx, actor.UserID, actor.SubjectID, true)
+	projects, err := s.DB.ListAllVisibleProjects(ctx, actor.UserID, actor.SubjectID, true)
 	if err != nil {
 		return "", "", err
 	}

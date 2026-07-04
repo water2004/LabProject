@@ -1,9 +1,29 @@
 import { api } from './client'
-import type { Commit, Draft, Project, ProjectFile, ProjectMember } from './types'
+import type { Commit, Draft, Page, PageParams, Project, ProjectFile, ProjectMember } from './types'
 
-export async function listProjects() {
-  const res = await api.get<{ items: Project[] | null }>('/projects')
-  return res.data.items ?? []
+function pageQuery(p?: PageParams): Record<string, string | number> | undefined {
+  if (!p || (!p.limit && !p.cursor)) return undefined
+  const params: Record<string, string | number> = {}
+  if (p.limit) params.limit = p.limit
+  if (p.cursor) params.cursor = p.cursor
+  return params
+}
+
+async function getPage<T>(url: string, params?: PageParams, fallbackSize?: number): Promise<Page<T>> {
+  const query = pageQuery(params)
+  const res = query
+    ? await api.get<Partial<Page<T>> & { items?: T[] | null }>(url, { params: query })
+    : await api.get<Partial<Page<T>> & { items?: T[] | null }>(url)
+  return {
+    items: res.data.items ?? [],
+    has_next: Boolean(res.data.has_next),
+    next_cursor: res.data.next_cursor ?? '',
+    page_size: res.data.page_size ?? fallbackSize ?? 20,
+  }
+}
+
+export async function listProjects(params?: PageParams): Promise<Page<Project>> {
+  return getPage<Project>('/projects', params, params?.limit)
 }
 
 export async function createProject(input: {
@@ -51,9 +71,8 @@ export async function commitDocument(projectId: string, input: {
   return res.data
 }
 
-export async function listCommits(projectId: string) {
-  const res = await api.get<{ items: Commit[] | null }>(`/projects/${projectId}/commits`)
-  return res.data.items ?? []
+export async function listCommits(projectId: string, params?: PageParams): Promise<Page<Commit>> {
+  return getPage<Commit>(`/projects/${projectId}/commits`, params, params?.limit)
 }
 
 export async function rollbackCommit(projectId: string, commitId: string, baseCommitId: string) {
@@ -64,9 +83,8 @@ export async function rollbackCommit(projectId: string, commitId: string, baseCo
   return res.data
 }
 
-export async function listFiles(projectId: string) {
-  const res = await api.get<{ items: ProjectFile[] | null }>(`/projects/${projectId}/files`)
-  return res.data.items ?? []
+export async function listFiles(projectId: string, params?: PageParams): Promise<Page<ProjectFile>> {
+  return getPage<ProjectFile>(`/projects/${projectId}/files`, params, params?.limit)
 }
 
 export async function uploadFile(projectId: string, file: File | Blob, filename?: string) {

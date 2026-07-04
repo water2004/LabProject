@@ -68,19 +68,42 @@ func (db *DB) CreateUser(ctx context.Context, input CreateUserInput) (*User, err
 	return db.UserByID(ctx, userID)
 }
 
-func (db *DB) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := db.pool.Query(ctx, `
-		SELECT u.id,u.email,u.display_name,ps.status,u.created_at,u.updated_at
-		FROM users u
-		JOIN permission_subjects ps ON ps.user_id=u.id
-		ORDER BY u.created_at DESC
-	`)
+// UserCursor identifies a user in the paginated list. Ordering is
+// (created_at DESC, id DESC).
+type UserCursor struct {
+	CreatedAt int64  `json:"c"`
+	ID        string `json:"i"`
+}
+
+func (db *DB) ListUsers(ctx context.Context, limit int, cursor *UserCursor) ([]User, error) {
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if cursor != nil {
+		rows, err = db.pool.Query(ctx, `
+			SELECT u.id,u.email,u.display_name,ps.status,u.created_at,u.updated_at
+			FROM users u
+			JOIN permission_subjects ps ON ps.user_id=u.id
+			WHERE (u.created_at,u.id) < ($2,$3)
+			ORDER BY u.created_at DESC, u.id DESC
+			LIMIT $1
+		`, limit, cursor.CreatedAt, cursor.ID)
+	} else {
+		rows, err = db.pool.Query(ctx, `
+			SELECT u.id,u.email,u.display_name,ps.status,u.created_at,u.updated_at
+			FROM users u
+			JOIN permission_subjects ps ON ps.user_id=u.id
+			ORDER BY u.created_at DESC, u.id DESC
+			LIMIT $1
+		`, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var users []User
+	users := make([]User, 0, limit)
 	for rows.Next() {
 		var user User
 		if err := rows.Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status, &user.CreatedAt, &user.UpdatedAt); err != nil {

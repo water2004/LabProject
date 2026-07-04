@@ -19,7 +19,7 @@ import (
 	"labproject/backend/internal/util"
 )
 
-func (s Service) ListFiles(ctx context.Context, actor permission.Actor, projectID string) ([]projectstore.FileRecord, error) {
+func (s Service) ListFiles(ctx context.Context, actor permission.Actor, projectID string, limit int, cursor *projectstore.FileCursor) ([]projectstore.FileRecord, error) {
 	project, err := s.Project(ctx, actor, projectID)
 	if err != nil {
 		return nil, err
@@ -32,7 +32,7 @@ func (s Service) ListFiles(ctx context.Context, actor permission.Actor, projectI
 		return nil, err
 	}
 	defer store.Close()
-	return store.ListFiles(ctx, 100)
+	return store.ListFiles(ctx, limit, cursor)
 }
 
 func (s Service) UploadFile(ctx context.Context, actor permission.Actor, projectID, originalName, mimeType string, reader io.Reader) (projectstore.FileRecord, error) {

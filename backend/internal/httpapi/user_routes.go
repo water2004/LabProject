@@ -63,7 +63,18 @@ func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor 
 		util.Error(w, err)
 		return
 	}
-	users, err := r.db.ListUsers(req.Context())
+	limit := util.ParsePageSize(req)
+	var cursor database.UserCursor
+	hasCursor, err := util.DecodeCursor(req.URL.Query().Get("cursor"), &cursor)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	var cursorPtr *database.UserCursor
+	if hasCursor {
+		cursorPtr = &cursor
+	}
+	users, err := r.db.ListUsers(req.Context(), limit+1, cursorPtr)
 	if err != nil {
 		util.Error(w, err)
 		return
@@ -71,7 +82,18 @@ func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor 
 	if users == nil {
 		users = []database.User{}
 	}
-	util.JSON(w, http.StatusOK, map[string]any{"items": users})
+	nextCursor := ""
+	if len(users) > limit {
+		last := users[limit-1]
+		encoded, encErr := util.EncodeCursor(database.UserCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+		if encErr != nil {
+			util.Error(w, encErr)
+			return
+		}
+		nextCursor = encoded
+		users = users[:limit]
+	}
+	util.JSON(w, http.StatusOK, util.PageJSON(users, nextCursor, limit))
 }
 
 func (r *Router) me(w http.ResponseWriter, req *http.Request, actor permission.Actor) {

@@ -13,11 +13,11 @@ import (
 	"labproject/backend/internal/util"
 )
 
-func (s Service) ListProjects(ctx context.Context, actor permission.Actor) ([]database.Project, error) {
+func (s Service) ListProjects(ctx context.Context, actor permission.Actor, limit int, cursor *database.ProjectCursor) ([]database.Project, error) {
 	if !actor.HasAny("project.read.owned", "project.read.assigned", "project.read.any") {
 		return nil, permission.ErrForbidden
 	}
-	return s.DB.ListVisibleProjects(ctx, actor.UserID, actor.SubjectID, actor.Has("project.read.any"))
+	return s.DB.ListVisibleProjects(ctx, actor.UserID, actor.SubjectID, actor.Has("project.read.any"), limit, cursor)
 }
 
 func (s Service) CreateProject(ctx context.Context, actor permission.Actor, input CreateProjectInput) (database.Project, error) {

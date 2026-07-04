@@ -84,7 +84,7 @@ func TestStoreMaintainsLinearMarkdownHistoryDraftsAndRollback(t *testing.T) {
 		t.Fatalf("rollback message=%q, want default rollback message", rollback.Message)
 	}
 
-	commits, err := store.ListCommits(ctx, 100)
+	commits, err := store.ListCommits(ctx, 100, nil)
 	if err != nil {
 		t.Fatalf("list commits: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestStoreRecordsFilesWithoutDeletePathAndReadsExactRows(t *testing.T) {
 		t.Fatalf("add second file: %v", err)
 	}
 
-	files, err := store.ListFiles(ctx, 100)
+	files, err := store.ListFiles(ctx, 100, nil)
 	if err != nil {
 		t.Fatalf("list files: %v", err)
 	}

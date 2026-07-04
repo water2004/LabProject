@@ -14,7 +14,19 @@ import (
 )
 
 func (r *Router) listProjects(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
-	projects, err := r.projects.ListProjects(req.Context(), actor)
+	limit := util.ParsePageSize(req)
+	var cursor database.ProjectCursor
+	hasCursor, err := util.DecodeCursor(req.URL.Query().Get("cursor"), &cursor)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	var cursorPtr *database.ProjectCursor
+	if hasCursor {
+		cursorPtr = &cursor
+	}
+	// Ask for one extra row so we can tell whether more results follow.
+	projects, err := r.projects.ListProjects(req.Context(), actor, limit+1, cursorPtr)
 	if err != nil {
 		util.Error(w, err)
 		return
@@ -22,7 +34,18 @@ func (r *Router) listProjects(w http.ResponseWriter, req *http.Request, actor pe
 	if projects == nil {
 		projects = []database.Project{}
 	}
-	util.JSON(w, http.StatusOK, map[string]any{"items": projects})
+	nextCursor := ""
+	if len(projects) > limit {
+		last := projects[limit-1]
+		encoded, encErr := util.EncodeCursor(database.ProjectCursor{UpdatedAt: last.UpdatedAt, ID: last.ID})
+		if encErr != nil {
+			util.Error(w, encErr)
+			return
+		}
+		nextCursor = encoded
+		projects = projects[:limit]
+	}
+	util.JSON(w, http.StatusOK, util.PageJSON(projects, nextCursor, limit))
 }
 
 func (r *Router) createProject(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
@@ -107,7 +130,18 @@ func (r *Router) commitDocument(w http.ResponseWriter, req *http.Request, actor 
 }
 
 func (r *Router) listCommits(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
-	commits, err := r.projects.ListCommits(req.Context(), actor, req.PathValue("project_id"))
+	limit := util.ParsePageSize(req)
+	var cursor projectstore.CommitCursor
+	hasCursor, err := util.DecodeCursor(req.URL.Query().Get("cursor"), &cursor)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	var cursorPtr *projectstore.CommitCursor
+	if hasCursor {
+		cursorPtr = &cursor
+	}
+	commits, err := r.projects.ListCommits(req.Context(), actor, req.PathValue("project_id"), limit+1, cursorPtr)
 	if err != nil {
 		util.Error(w, err)
 		return
@@ -115,7 +149,18 @@ func (r *Router) listCommits(w http.ResponseWriter, req *http.Request, actor per
 	if commits == nil {
 		commits = []projectstore.Commit{}
 	}
-	util.JSON(w, http.StatusOK, map[string]any{"items": commits})
+	nextCursor := ""
+	if len(commits) > limit {
+		last := commits[limit-1]
+		encoded, encErr := util.EncodeCursor(projectstore.CommitCursor{CommitNo: last.CommitNo})
+		if encErr != nil {
+			util.Error(w, encErr)
+			return
+		}
+		nextCursor = encoded
+		commits = commits[:limit]
+	}
+	util.JSON(w, http.StatusOK, util.PageJSON(commits, nextCursor, limit))
 }
 
 func (r *Router) commitDetail(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
@@ -152,7 +197,18 @@ func (r *Router) rollbackCommit(w http.ResponseWriter, req *http.Request, actor 
 
 func (r *Router) listFiles(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	projectID := req.PathValue("project_id")
-	files, err := r.projects.ListFiles(req.Context(), actor, projectID)
+	limit := util.ParsePageSize(req)
+	var cursor projectstore.FileCursor
+	hasCursor, err := util.DecodeCursor(req.URL.Query().Get("cursor"), &cursor)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	var cursorPtr *projectstore.FileCursor
+	if hasCursor {
+		cursorPtr = &cursor
+	}
+	files, err := r.projects.ListFiles(req.Context(), actor, projectID, limit+1, cursorPtr)
 	if err != nil {
 		util.Error(w, err)
 		return
@@ -160,10 +216,21 @@ func (r *Router) listFiles(w http.ResponseWriter, req *http.Request, actor permi
 	if files == nil {
 		files = []projectstore.FileRecord{}
 	}
+	nextCursor := ""
+	if len(files) > limit {
+		last := files[limit-1]
+		encoded, encErr := util.EncodeCursor(projectstore.FileCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+		if encErr != nil {
+			util.Error(w, encErr)
+			return
+		}
+		nextCursor = encoded
+		files = files[:limit]
+	}
 	for i := range files {
 		files[i].DownloadURL = r.fileDownloadURL(req, projectID, files[i].ID)
 	}
-	util.JSON(w, http.StatusOK, map[string]any{"items": files})
+	util.JSON(w, http.StatusOK, util.PageJSON(files, nextCursor, limit))
 }
 
 func (r *Router) uploadFile(w http.ResponseWriter, req *http.Request, actor permission.Actor) {

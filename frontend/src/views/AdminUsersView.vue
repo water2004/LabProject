@@ -63,6 +63,13 @@
            class="card p-12 text-center text-sm text-[var(--color-text-secondary)]">
         没有匹配的用户
       </div>
+
+      <LoadMore
+        v-if="users.length > 0"
+        :has-next="hasNext"
+        :loading="loadingMore"
+        @load="loadMore"
+      />
     </div>
 
     <!-- Create dialog -->
@@ -108,12 +115,24 @@ import { ElMessage } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
 import Avatar from '@/components/common/Avatar.vue'
+import LoadMore from '@/components/common/LoadMore.vue'
 import { createProjectLeader, listUsers, resetUserPassword, updateUserStatus, type User } from '@/api'
 import { loadCurrentUser } from '@/session'
+import { useCursorPagination } from '@/composables/useCursorPagination'
 
-const users = ref<User[]>([])
+const {
+  items: users,
+  loading,
+  loadingMore,
+  hasNext,
+  loadFirst,
+  loadMore,
+  reset: resetUsers,
+} = useCursorPagination<User>({
+  fetchPage: (params) => listUsers(params),
+  pageSize: 30,
+})
 const me = ref<User | null>(null)
-const loading = ref(false)
 const saving = ref(false)
 const createDialogVisible = ref(false)
 const resetDialogVisible = ref(false)
@@ -134,13 +153,8 @@ const filteredUsers = computed(() => {
 
 onMounted(async () => {
   me.value = await loadCurrentUser()
-  await loadUsers()
+  await loadFirst()
 })
-
-async function loadUsers() {
-  loading.value = true
-  try { users.value = await listUsers() } finally { loading.value = false }
-}
 
 async function createLeader() {
   if (!createForm.display_name.trim() || !createForm.email.trim() || !createForm.password.trim()) {
@@ -155,7 +169,7 @@ async function createLeader() {
     createForm.display_name = ''
     createForm.email = ''
     createForm.password = ''
-    await loadUsers()
+    await resetUsers()
   } catch { ElMessage.error('创建失败') } finally { saving.value = false }
 }
 

@@ -62,6 +62,18 @@ export interface ProjectMember {
   created_at: number
 }
 
+export interface PageParams {
+  cursor?: string
+  limit?: number
+}
+
+export interface Page<T> {
+  items: T[]
+  has_next: boolean
+  next_cursor: string
+  page_size: number
+}
+
 export interface SearchResult {
   project_id: string
   project_name: string

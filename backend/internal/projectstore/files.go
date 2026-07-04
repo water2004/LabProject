@@ -1,6 +1,9 @@
 package projectstore
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 func (s *Store) AddFile(ctx context.Context, file FileRecord) error {
 	_, err := s.db.ExecContext(ctx, `
@@ -11,21 +14,43 @@ func (s *Store) AddFile(ctx context.Context, file FileRecord) error {
 	return err
 }
 
-func (s *Store) ListFiles(ctx context.Context, limit int) ([]FileRecord, error) {
-	if limit <= 0 || limit > 100 {
+// FileCursor identifies a file in the paginated list. Ordering is
+// (created_at DESC, id DESC).
+type FileCursor struct {
+	CreatedAt int64  `json:"c"`
+	ID        string `json:"i"`
+}
+
+// ListFiles returns up to `limit` files ordered by created_at DESC.
+func (s *Store) ListFiles(ctx context.Context, limit int, cursor *FileCursor) ([]FileRecord, error) {
+	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id,original_name,stored_name,relative_path,size_bytes,sha256,mime_type,uploader_subject_id,uploader_user_id,created_at
-		FROM files
-		ORDER BY created_at DESC
-		LIMIT ?
-	`, limit)
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if cursor != nil {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id,original_name,stored_name,relative_path,size_bytes,sha256,mime_type,uploader_subject_id,uploader_user_id,created_at
+			FROM files
+			WHERE (created_at,id) < (?,?)
+			ORDER BY created_at DESC, id DESC
+			LIMIT ?
+		`, cursor.CreatedAt, cursor.ID, limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id,original_name,stored_name,relative_path,size_bytes,sha256,mime_type,uploader_subject_id,uploader_user_id,created_at
+			FROM files
+			ORDER BY created_at DESC, id DESC
+			LIMIT ?
+		`, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var files []FileRecord
+	files := make([]FileRecord, 0, limit)
 	for rows.Next() {
 		var file FileRecord
 		if err := rows.Scan(&file.ID, &file.OriginalName, &file.StoredName, &file.RelativePath, &file.SizeBytes,

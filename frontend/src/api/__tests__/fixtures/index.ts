@@ -209,9 +209,11 @@ export function createApiCases(): ApiCase[] {
       name: 'listUsers gets exact admin users path',
       method: 'get',
       call: listUsers,
-      responseData: { items: [user] },
+      responseData: { items: [user], has_next: false, next_cursor: '', page_size: 20 },
       assertRequest: (api) => expect(api.get).toHaveBeenCalledWith('/admin/users'),
-      assertResult: (result) => expect(result).toEqual([user]),
+      assertResult: (result) => expect(result).toEqual({
+        items: [user], has_next: false, next_cursor: '', page_size: 20,
+      }),
     },
     {
       name: 'createProjectLeader posts exact leader payload',
@@ -245,9 +247,11 @@ export function createApiCases(): ApiCase[] {
       name: 'listProjects gets exact projects path',
       method: 'get',
       call: listProjects,
-      responseData: { items: [project] },
+      responseData: { items: [project], has_next: false, next_cursor: '', page_size: 20 },
       assertRequest: (api) => expect(api.get).toHaveBeenCalledWith('/projects'),
-      assertResult: (result) => expect(result).toEqual([project]),
+      assertResult: (result) => expect(result).toEqual({
+        items: [project], has_next: false, next_cursor: '', page_size: 20,
+      }),
     },
     {
       name: 'createProject posts exact project payload',
@@ -312,9 +316,11 @@ export function createApiCases(): ApiCase[] {
       name: 'listCommits gets exact commits path',
       method: 'get',
       call: () => listCommits('prj_1'),
-      responseData: { items: [commit] },
+      responseData: { items: [commit], has_next: false, next_cursor: '', page_size: 20 },
       assertRequest: (api) => expect(api.get).toHaveBeenCalledWith('/projects/prj_1/commits'),
-      assertResult: (result) => expect(result).toEqual([commit]),
+      assertResult: (result) => expect(result).toEqual({
+        items: [commit], has_next: false, next_cursor: '', page_size: 20,
+      }),
     },
     {
       name: 'rollbackCommit posts exact rollback payload',
@@ -331,9 +337,11 @@ export function createApiCases(): ApiCase[] {
       name: 'listFiles gets exact files path',
       method: 'get',
       call: () => listFiles('prj_1'),
-      responseData: { items: [projectFile] },
+      responseData: { items: [projectFile], has_next: false, next_cursor: '', page_size: 20 },
       assertRequest: (api) => expect(api.get).toHaveBeenCalledWith('/projects/prj_1/files'),
-      assertResult: (result) => expect(result).toEqual([projectFile]),
+      assertResult: (result) => expect(result).toEqual({
+        items: [projectFile], has_next: false, next_cursor: '', page_size: 20,
+      }),
     },
     {
       name: 'uploadFile posts multipart form with exact file field',

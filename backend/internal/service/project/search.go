@@ -20,7 +20,7 @@ func (s Service) Search(ctx context.Context, actor permission.Actor, q string) (
 	if s.SearchIndex == nil {
 		return []search.Result{}, nil
 	}
-	visible, err := s.DB.ListVisibleProjects(ctx, actor.UserID, actor.SubjectID, actor.Has("project_search.read.any"))
+	visible, err := s.DB.ListAllVisibleProjects(ctx, actor.UserID, actor.SubjectID, actor.Has("project_search.read.any"))
 	if err != nil {
 		return nil, err
 	}

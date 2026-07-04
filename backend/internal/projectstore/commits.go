@@ -103,21 +103,44 @@ func (s *Store) commitByQuery(ctx context.Context, query string, args ...any) (C
 	return c, err
 }
 
-func (s *Store) ListCommits(ctx context.Context, limit int) ([]Commit, error) {
-	if limit <= 0 || limit > 100 {
+// CommitCursor identifies a commit in the paginated list. Ordering is
+// commit_no DESC — commit_no is monotonic and unique per project so we
+// don't need a tie-breaker.
+type CommitCursor struct {
+	CommitNo int `json:"n"`
+}
+
+// ListCommits returns up to `limit` commits ordered by commit_no DESC. If
+// cursor is non-nil, only rows with commit_no < cursor.CommitNo are returned.
+func (s *Store) ListCommits(ctx context.Context, limit int, cursor *CommitCursor) ([]Commit, error) {
+	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id,commit_no,COALESCE(parent_commit_id,''),content_hash,message,author_subject_id,author_user_id,created_at
-		FROM document_commits
-		ORDER BY commit_no DESC
-		LIMIT ?
-	`, limit)
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if cursor != nil {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id,commit_no,COALESCE(parent_commit_id,''),content_hash,message,author_subject_id,author_user_id,created_at
+			FROM document_commits
+			WHERE commit_no < ?
+			ORDER BY commit_no DESC
+			LIMIT ?
+		`, cursor.CommitNo, limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id,commit_no,COALESCE(parent_commit_id,''),content_hash,message,author_subject_id,author_user_id,created_at
+			FROM document_commits
+			ORDER BY commit_no DESC
+			LIMIT ?
+		`, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var commits []Commit
+	commits := make([]Commit, 0, limit)
 	for rows.Next() {
 		var c Commit
 		if err := rows.Scan(&c.ID, &c.CommitNo, &c.ParentCommitID, &c.ContentHash, &c.Message,

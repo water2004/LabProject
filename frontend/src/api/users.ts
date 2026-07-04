@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { User } from './types'
+import type { Page, PageParams, User } from './types'
 
 export async function getMe() {
   const res = await api.get<User>('/users/me')
@@ -21,9 +21,19 @@ export async function changeMyPassword(input: {
   return api.post('/users/me/password', input)
 }
 
-export async function listUsers() {
-  const res = await api.get<{ items: User[] | null }>('/admin/users')
-  return res.data.items ?? []
+export async function listUsers(params?: PageParams): Promise<Page<User>> {
+  const query: Record<string, string | number> = {}
+  if (params?.limit) query.limit = params.limit
+  if (params?.cursor) query.cursor = params.cursor
+  const res = Object.keys(query).length
+    ? await api.get<Partial<Page<User>> & { items?: User[] | null }>('/admin/users', { params: query })
+    : await api.get<Partial<Page<User>> & { items?: User[] | null }>('/admin/users')
+  return {
+    items: res.data.items ?? [],
+    has_next: Boolean(res.data.has_next),
+    next_cursor: res.data.next_cursor ?? '',
+    page_size: res.data.page_size ?? params?.limit ?? 20,
+  }
 }
 
 export async function createProjectLeader(input: {

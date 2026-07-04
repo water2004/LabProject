@@ -113,7 +113,7 @@ func (s Service) Commit(ctx context.Context, actor permission.Actor, projectID s
 	return commit, nil
 }
 
-func (s Service) ListCommits(ctx context.Context, actor permission.Actor, projectID string) ([]projectstore.Commit, error) {
+func (s Service) ListCommits(ctx context.Context, actor permission.Actor, projectID string, limit int, cursor *projectstore.CommitCursor) ([]projectstore.Commit, error) {
 	project, err := s.Project(ctx, actor, projectID)
 	if err != nil {
 		return nil, err
@@ -126,7 +126,7 @@ func (s Service) ListCommits(ctx context.Context, actor permission.Actor, projec
 		return nil, err
 	}
 	defer store.Close()
-	return store.ListCommits(ctx, 100)
+	return store.ListCommits(ctx, limit, cursor)
 }
 
 func (s Service) CommitByID(ctx context.Context, actor permission.Actor, projectID, commitID string) (projectstore.Commit, error) {

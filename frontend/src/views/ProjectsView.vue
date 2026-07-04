@@ -42,21 +42,32 @@
           @open="openProject"
         />
       </div>
-      <div v-else-if="!loading" class="flex flex-col items-center justify-center py-20 text-center">
+      <div v-else-if="!loading && projects.length === 0" class="flex flex-col items-center justify-center py-20 text-center">
         <div class="w-16 h-16 rounded-full flex items-center justify-center mb-4"
              style="background: var(--color-accent-subtle);">
           <el-icon :size="28" class="text-[var(--color-accent)]"><FolderOpened /></el-icon>
         </div>
-        <h3 class="text-base font-medium text-[var(--color-text)] mb-1">
-          {{ projects.length === 0 ? '还没有项目' : '没有匹配的项目' }}
-        </h3>
+        <h3 class="text-base font-medium text-[var(--color-text)] mb-1">还没有项目</h3>
         <p class="text-sm text-[var(--color-text-secondary)] mb-5">
-          {{ projects.length === 0 ? '创建第一个项目开始记录你的实验数据' : '尝试调整筛选条件' }}
+          创建第一个项目开始记录你的实验数据
         </p>
-        <el-button v-if="projects.length === 0" type="primary" @click="createDialog = true">
+        <el-button type="primary" @click="createDialog = true">
           <el-icon class="mr-1"><Plus /></el-icon>创建第一个项目
         </el-button>
       </div>
+      <div v-else-if="!loading && filteredProjects.length === 0" class="py-16 text-center">
+        <p class="text-sm text-[var(--color-text-secondary)]">当前筛选条件下没有匹配的项目</p>
+        <p v-if="hasNext" class="text-xs text-[var(--color-text-tertiary)] mt-2">
+          可能匹配的项目还在下一页 — 继续加载后再筛选
+        </p>
+      </div>
+
+      <LoadMore
+        v-if="projects.length > 0"
+        :has-next="hasNext"
+        :loading="loadingMore"
+        @load="loadMore"
+      />
     </div>
 
     <!-- Create dialog -->
@@ -87,11 +98,24 @@ import { ElMessage } from 'element-plus'
 import { Plus, Search, FolderOpened } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
 import ProjectCard from '@/components/project/ProjectCard.vue'
+import LoadMore from '@/components/common/LoadMore.vue'
 import { createProject, listProjects, type Project } from '@/api'
+import { useCursorPagination } from '@/composables/useCursorPagination'
 
 const router = useRouter()
-const projects = ref<Project[]>([])
-const loading = ref(false)
+const {
+  items: projects,
+  loading,
+  loadingMore,
+  hasNext,
+  loadFirst,
+  loadMore,
+  reset,
+} = useCursorPagination<Project>({
+  fetchPage: (params) => listProjects(params),
+  pageSize: 24,
+})
+
 const createDialog = ref(false)
 const creating = ref(false)
 const form = reactive({ name: '', description: '', initial_markdown: '# 项目记录\n' })
@@ -110,12 +134,7 @@ const filteredProjects = computed(() => {
   })
 })
 
-onMounted(load)
-
-async function load() {
-  loading.value = true
-  try { projects.value = await listProjects() } finally { loading.value = false }
-}
+onMounted(loadFirst)
 
 function openProject(project: Project) {
   router.push(`/dashboard/projects/${project.id}`)
@@ -131,6 +150,7 @@ async function submitCreate() {
     const project = await createProject(form)
     ElMessage.success('项目已创建')
     createDialog.value = false
+    await reset()
     await router.push(`/dashboard/projects/${project.id}`)
   } catch { ElMessage.error('创建失败') } finally { creating.value = false }
 }

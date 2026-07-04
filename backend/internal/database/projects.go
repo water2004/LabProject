@@ -74,40 +74,114 @@ func (db *DB) ProjectByID(ctx context.Context, projectID string) (*Project, erro
 	return &p, err
 }
 
-func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string, includeAny bool) ([]Project, error) {
-	var rows pgx.Rows
-	var err error
+// ProjectCursor identifies a project in the paginated list. Ordering is
+// (updated_at DESC, id DESC) so ties resolve stably even at ms granularity.
+type ProjectCursor struct {
+	UpdatedAt int64  `json:"u"`
+	ID        string `json:"i"`
+}
+
+// ListAllVisibleProjects returns every project visible to the caller,
+// unpaginated. Only for internal callers that genuinely need to iterate
+// all projects (backup export, search index scan).
+func (db *DB) ListAllVisibleProjects(ctx context.Context, userID, subjectID string, includeAny bool) ([]Project, error) {
+	// Loop through pages of a large size so we don't hold every project
+	// in a single query result when the corpus grows large.
+	const pageSize = 500
+	var (
+		all    []Project
+		cursor *ProjectCursor
+	)
+	for {
+		batch, err := db.ListVisibleProjects(ctx, userID, subjectID, includeAny, pageSize, cursor)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < pageSize {
+			return all, nil
+		}
+		last := batch[len(batch)-1]
+		cursor = &ProjectCursor{UpdatedAt: last.UpdatedAt, ID: last.ID}
+	}
+}
+
+// ListVisibleProjects returns up to `limit` projects visible to the caller,
+// ordered by updated_at DESC. Pass a non-nil cursor to fetch the page after
+// that item.
+func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string, includeAny bool, limit int, cursor *ProjectCursor) ([]Project, error) {
+	// Cursor filter appended in-line so the two query shapes below stay
+	// as close as possible to what they used to be.
+	var (
+		rows pgx.Rows
+		err  error
+	)
 	if includeAny {
-		rows, err = db.pool.Query(ctx, `
-			SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-			       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
-			       p.created_at,p.updated_at,
-			       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level
-			FROM projects p
-			JOIN users u ON u.id=p.owner_user_id
-			ORDER BY u.display_name ASC, p.updated_at DESC
-		`, userID)
+		if cursor != nil {
+			rows, err = db.pool.Query(ctx, `
+				SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
+				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+				       p.created_at,p.updated_at,
+				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level
+				FROM projects p
+				JOIN users u ON u.id=p.owner_user_id
+				WHERE (p.updated_at,p.id) < ($3,$4)
+				ORDER BY p.updated_at DESC, p.id DESC
+				LIMIT $2
+			`, userID, limit, cursor.UpdatedAt, cursor.ID)
+		} else {
+			rows, err = db.pool.Query(ctx, `
+				SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
+				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+				       p.created_at,p.updated_at,
+				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level
+				FROM projects p
+				JOIN users u ON u.id=p.owner_user_id
+				ORDER BY p.updated_at DESC, p.id DESC
+				LIMIT $2
+			`, userID, limit)
+		}
 	} else {
-		rows, err = db.pool.Query(ctx, `
-			SELECT DISTINCT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-			       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
-			       p.created_at,p.updated_at,
-			       CASE
-			         WHEN p.owner_user_id=$1 THEN 'owner'
-			         ELSE pm.access_level
-			       END AS access_level
-			FROM projects p
-			JOIN users u ON u.id=p.owner_user_id
-			LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.subject_id=$2 AND pm.status='active'
-			WHERE p.owner_user_id=$1 OR pm.subject_id IS NOT NULL
-			ORDER BY p.updated_at DESC
-		`, userID, subjectID)
+		if cursor != nil {
+			rows, err = db.pool.Query(ctx, `
+				SELECT DISTINCT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
+				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+				       p.created_at,p.updated_at,
+				       CASE
+				         WHEN p.owner_user_id=$1 THEN 'owner'
+				         ELSE pm.access_level
+				       END AS access_level
+				FROM projects p
+				JOIN users u ON u.id=p.owner_user_id
+				LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.subject_id=$2 AND pm.status='active'
+				WHERE (p.owner_user_id=$1 OR pm.subject_id IS NOT NULL)
+				  AND (p.updated_at,p.id) < ($4,$5)
+				ORDER BY p.updated_at DESC, p.id DESC
+				LIMIT $3
+			`, userID, subjectID, limit, cursor.UpdatedAt, cursor.ID)
+		} else {
+			rows, err = db.pool.Query(ctx, `
+				SELECT DISTINCT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
+				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+				       p.created_at,p.updated_at,
+				       CASE
+				         WHEN p.owner_user_id=$1 THEN 'owner'
+				         ELSE pm.access_level
+				       END AS access_level
+				FROM projects p
+				JOIN users u ON u.id=p.owner_user_id
+				LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.subject_id=$2 AND pm.status='active'
+				WHERE p.owner_user_id=$1 OR pm.subject_id IS NOT NULL
+				ORDER BY p.updated_at DESC, p.id DESC
+				LIMIT $3
+			`, userID, subjectID, limit)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var projects []Project
+	projects := make([]Project, 0, limit)
 	for rows.Next() {
 		var p Project
 		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.OwnerUserID, &p.OwnerSubjectID, &p.OwnerDisplayName,

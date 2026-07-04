@@ -53,21 +53,21 @@ func TestProjectsListVisibilityMembersCountsAndEventsExactly(t *testing.T) {
 		t.Fatalf("create other project: %v", err)
 	}
 
-	ownerVisible, err := db.ListVisibleProjects(ctx, owner.ID, "user:"+owner.ID, false)
+	ownerVisible, err := db.ListVisibleProjects(ctx, owner.ID, "user:"+owner.ID, false, 100, nil)
 	if err != nil {
 		t.Fatalf("list owner visible projects: %v", err)
 	}
 	if len(ownerVisible) != 1 || ownerVisible[0].ID != ownerProject.ID || ownerVisible[0].MyAccessLevel != "owner" {
 		t.Fatalf("owner visible projects mismatch: %#v", ownerVisible)
 	}
-	viewerVisible, err := db.ListVisibleProjects(ctx, viewer.ID, "user:"+viewer.ID, false)
+	viewerVisible, err := db.ListVisibleProjects(ctx, viewer.ID, "user:"+viewer.ID, false, 100, nil)
 	if err != nil {
 		t.Fatalf("list viewer visible projects before share: %v", err)
 	}
 	if len(viewerVisible) != 0 {
 		t.Fatalf("viewer should not see projects before share, got %#v", viewerVisible)
 	}
-	adminVisible, err := db.ListVisibleProjects(ctx, admin.ID, "user:"+admin.ID, true)
+	adminVisible, err := db.ListVisibleProjects(ctx, admin.ID, "user:"+admin.ID, true, 100, nil)
 	if err != nil {
 		t.Fatalf("list admin visible projects: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestProjectsListVisibilityMembersCountsAndEventsExactly(t *testing.T) {
 	if member == nil || member.AccessLevel != "viewer" || member.UserID != viewer.ID || member.GrantedBySubjectID != "user:"+owner.ID {
 		t.Fatalf("member mismatch: %#v", member)
 	}
-	viewerVisible, err = db.ListVisibleProjects(ctx, viewer.ID, "user:"+viewer.ID, false)
+	viewerVisible, err = db.ListVisibleProjects(ctx, viewer.ID, "user:"+viewer.ID, false, 100, nil)
 	if err != nil {
 		t.Fatalf("list viewer visible after share: %v", err)
 	}

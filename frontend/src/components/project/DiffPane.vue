@@ -38,6 +38,13 @@
         <div v-if="commits.length === 0" class="p-6 text-center text-sm text-[var(--color-text-tertiary)]">
           暂无提交历史
         </div>
+        <LoadMore
+          v-if="commits.length > 0"
+          :has-next="!!hasNext"
+          :loading="!!loadingMore"
+          :show-end-marker="false"
+          @load="emit('loadMore')"
+        />
       </div>
     </aside>
 
@@ -130,6 +137,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RefreshLeft } from '@element-plus/icons-vue'
+import LoadMore from '@/components/common/LoadMore.vue'
 import type { Commit } from '@/api'
 
 interface DiffBlock {
@@ -172,11 +180,14 @@ const props = defineProps<{
   headCommitNo: number
   diff: DiffResult | null
   diffLoading: boolean
+  hasNext?: boolean
+  loadingMore?: boolean
 }>()
 
 const emit = defineEmits<{
   select: [Commit]
   rollback: [Commit]
+  loadMore: []
 }>()
 
 const viewMode = ref<'unified' | 'split'>('unified')

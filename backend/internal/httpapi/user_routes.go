@@ -114,7 +114,7 @@ func (r *Router) changeMyPassword(w http.ResponseWriter, req *http.Request, acto
 		util.Error(w, err)
 		return
 	}
-	accessToken := bearerToken(req)
+	access := accessToken(req)
 	refreshToken := cookieValue(req, "refresh_token")
 	var input struct {
 		CurrentPassword string `json:"current_password"`
@@ -124,7 +124,7 @@ func (r *Router) changeMyPassword(w http.ResponseWriter, req *http.Request, acto
 		util.Error(w, err)
 		return
 	}
-	if err := r.users.ChangeOwnPassword(req.Context(), actor.UserID, input.CurrentPassword, input.NewPassword, accessToken, refreshToken); err != nil {
+	if err := r.users.ChangeOwnPassword(req.Context(), actor.UserID, input.CurrentPassword, input.NewPassword, access, refreshToken); err != nil {
 		util.Error(w, userHTTPError(err))
 		return
 	}

@@ -1,38 +1,45 @@
 <template>
   <AppShell>
-    <div class="flex items-center justify-between mb-5">
-      <div>
-        <h1 class="text-xl font-semibold m-0">个人账号</h1>
-        <p class="text-sm text-[var(--color-text-secondary)] m-0 mt-1">维护登录邮箱、显示姓名和密码</p>
+    <!-- Header with avatar -->
+    <div class="mb-6 flex items-center gap-4">
+      <Avatar :name="me?.display_name" :seed="me?.id" :size="64" />
+      <div class="flex-1 min-w-0">
+        <h1 class="text-2xl font-semibold tracking-tight text-[var(--color-text)]">
+          {{ me?.display_name || '账号' }}
+        </h1>
+        <p class="text-sm text-[var(--color-text-secondary)] mt-1">
+          {{ me?.email }} · <span class="badge" :class="me?.roles?.includes('admin') ? 'badge-danger' : 'badge-accent'">{{ roleLabel(me?.roles?.[0]) }}</span>
+        </p>
       </div>
-      <el-button @click="refreshLogin" :loading="refreshing">刷新登录</el-button>
+      <el-button @click="refreshLogin" :loading="refreshing" plain>
+        <el-icon class="mr-1"><Refresh /></el-icon>刷新登录
+      </el-button>
     </div>
 
     <div class="grid gap-4 md:grid-cols-2">
-      <section class="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-5">
-        <h2 class="text-lg font-semibold mb-4">基本信息</h2>
+      <!-- Basic info -->
+      <section class="card p-6">
+        <h2 class="text-base font-semibold text-[var(--color-text)] mb-4">基本信息</h2>
         <el-form label-position="top" @submit.prevent="saveProfile">
           <el-form-item label="姓名">
-            <el-input v-model="profileForm.display_name" autocomplete="name" />
+            <el-input v-model="profileForm.display_name" size="large" autocomplete="name" />
           </el-form-item>
           <el-form-item label="邮箱">
-            <el-input v-model="profileForm.email" autocomplete="username" />
+            <el-input v-model="profileForm.email" size="large" autocomplete="username" />
           </el-form-item>
-          <el-form-item label="用户类型">
-            <el-tag>{{ roleLabel(me?.roles[0]) }}</el-tag>
-          </el-form-item>
-          <el-button type="primary" :loading="savingProfile" @click="saveProfile">保存</el-button>
+          <el-button type="primary" :loading="savingProfile" @click="saveProfile">保存修改</el-button>
         </el-form>
       </section>
 
-      <section class="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-5">
-        <h2 class="text-lg font-semibold mb-4">修改密码</h2>
+      <!-- Password -->
+      <section class="card p-6">
+        <h2 class="text-base font-semibold text-[var(--color-text)] mb-4">修改密码</h2>
         <el-form label-position="top" @submit.prevent="savePassword">
           <el-form-item label="当前密码">
-            <el-input v-model="passwordForm.current_password" type="password" autocomplete="current-password" show-password />
+            <el-input v-model="passwordForm.current_password" size="large" type="password" autocomplete="current-password" show-password />
           </el-form-item>
           <el-form-item label="新密码">
-            <el-input v-model="passwordForm.new_password" type="password" autocomplete="new-password" show-password />
+            <el-input v-model="passwordForm.new_password" size="large" type="password" autocomplete="new-password" show-password />
           </el-form-item>
           <el-button type="primary" :loading="savingPassword" @click="savePassword">更新密码</el-button>
         </el-form>
@@ -44,7 +51,9 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
+import Avatar from '@/components/common/Avatar.vue'
 import { changeMyPassword, refreshAuth, updateMe, type User } from '@/api'
 import { loadCurrentUser, setCurrentUser } from '@/session'
 
@@ -71,25 +80,21 @@ async function saveProfile() {
     profileForm.display_name = me.value.display_name
     profileForm.email = me.value.email
     ElMessage.success('账号信息已保存')
-  } catch {
-    ElMessage.error('保存失败')
-  } finally {
-    savingProfile.value = false
-  }
+  } catch { ElMessage.error('保存失败') } finally { savingProfile.value = false }
 }
 
 async function savePassword() {
+  if (!passwordForm.current_password || !passwordForm.new_password) {
+    ElMessage.warning('请填写当前密码和新密码')
+    return
+  }
   savingPassword.value = true
   try {
     await changeMyPassword({ ...passwordForm })
     passwordForm.current_password = ''
     passwordForm.new_password = ''
     ElMessage.success('密码已更新')
-  } catch {
-    ElMessage.error('密码更新失败')
-  } finally {
-    savingPassword.value = false
-  }
+  } catch { ElMessage.error('密码更新失败') } finally { savingPassword.value = false }
 }
 
 async function refreshLogin() {
@@ -97,11 +102,7 @@ async function refreshLogin() {
   try {
     await refreshAuth()
     ElMessage.success('登录状态已刷新')
-  } catch {
-    ElMessage.error('刷新失败')
-  } finally {
-    refreshing.value = false
-  }
+  } catch { ElMessage.error('刷新失败') } finally { refreshing.value = false }
 }
 
 function roleLabel(role?: string) {

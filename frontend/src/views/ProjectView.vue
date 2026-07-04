@@ -1,184 +1,218 @@
 <template>
   <AppShell>
-    <!-- Draft status bar -->
-    <div
-      v-if="draftState"
-      class="sticky top-0 z-10 -mx-6 -mt-6 mb-4 px-6 py-2 text-sm font-medium text-center"
-      :class="draftState === '已保存' ? 'bg-green-50 text-green-700 dark:bg-green-900 dark:text-green-200' : 'bg-amber-50 text-amber-700 dark:bg-amber-900 dark:text-amber-200'"
-    >
-      {{ draftState }}
+    <!-- Header -->
+    <div class="mb-5">
+      <button
+        type="button"
+        class="inline-flex items-center gap-1 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text)] mb-3 transition-colors"
+        @click="$router.push('/dashboard/projects')"
+      >
+        <el-icon :size="12"><ArrowLeft /></el-icon>返回项目列表
+      </button>
+      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="text-2xl font-semibold tracking-tight text-[var(--color-text)] truncate">
+            {{ project?.name || '项目' }}
+          </h1>
+          <div class="mt-1 flex items-center gap-2 flex-wrap">
+            <span class="badge badge-neutral font-mono text-[11px]">v{{ head?.commit_no || '-' }}</span>
+            <span class="badge badge-accent">{{ accessLabel(project?.my_access_level) }}</span>
+            <span v-if="draftState" class="badge" :class="draftBadgeClass">
+              <span class="w-1.5 h-1.5 rounded-full" :class="draftDotClass" />
+              {{ draftState }}
+            </span>
+          </div>
+          <p v-if="project?.description" class="mt-2 text-sm text-[var(--color-text-secondary)]">{{ project.description }}</p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <el-button
+            v-if="tab === 'document'"
+            type="primary"
+            :loading="committing"
+            :disabled="!head || !hasChanges"
+            @click="commitDialog = true"
+          >
+            <el-icon class="mr-1"><Check /></el-icon>提交更改
+          </el-button>
+        </div>
+      </div>
     </div>
 
-    <div class="flex items-center justify-between mb-5">
-      <div>
-        <h1 class="text-xl font-semibold m-0">{{ project?.name || '项目' }}</h1>
-        <p class="text-sm text-[var(--color-text-secondary)] m-0 mt-1">
-          版本 {{ head?.commit_no || '-' }} · {{ accessLabel(project?.my_access_level) }}
-        </p>
+    <!-- Tabs -->
+    <div class="mb-5">
+      <PageTabs v-model="tab" :tabs="tabs" />
+    </div>
+
+    <!-- Document tab -->
+    <div v-show="tab === 'document'">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-[600px]">
+        <!-- Editor -->
+        <div class="card overflow-hidden flex flex-col">
+          <div class="flex items-center gap-1 px-3 py-2 border-b border-[var(--color-border)] overflow-x-auto scrollbar-none">
+            <button v-for="b in toolbarButtons" :key="b.title"
+              type="button" :title="b.title"
+              class="inline-flex items-center justify-center w-8 h-8 rounded text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors"
+              @click="insertMarkdown(b.before, b.after)"
+            >
+              <component :is="b.icon" class="w-4 h-4" />
+            </button>
+          </div>
+          <textarea
+            ref="editorRef"
+            v-model="markdown"
+            class="flex-1 w-full resize-none p-4 font-mono text-sm leading-relaxed focus:outline-none border-0"
+            :style="{ background: 'var(--color-bg)', color: 'var(--color-text)', minHeight: '500px' }"
+            @input="queueSave"
+            placeholder="开始编写文档..."
+          />
+        </div>
+        <!-- Preview -->
+        <div class="card overflow-hidden flex flex-col">
+          <div class="px-4 py-2 border-b border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)] uppercase tracking-wider">
+            实时预览
+          </div>
+          <article
+            class="markdown-preview flex-1 overflow-auto p-5"
+            :style="{ minHeight: '500px' }"
+            v-html="renderedMarkdown"
+          />
+        </div>
       </div>
-      <div class="flex items-center gap-2">
-        <el-button type="primary" :loading="committing" :disabled="!head" @click="submitCommit">
-          提交更改
+    </div>
+
+    <!-- History tab -->
+    <div v-show="tab === 'commits'">
+      <DiffPane
+        :commits="commits"
+        :selected-id="selectedCommitId"
+        :selected-commit="selectedCommit"
+        :head-commit-no="head?.commit_no || 0"
+        :diff="currentDiff"
+        :diff-loading="diffLoading"
+        @select="selectCommit"
+        @rollback="confirmRollback"
+      />
+    </div>
+
+    <!-- Files tab -->
+    <div v-show="tab === 'files'">
+      <div class="mb-4">
+        <el-upload :auto-upload="false" :on-change="handleFile" :show-file-list="false">
+          <el-button type="primary">
+            <el-icon class="mr-1"><Upload /></el-icon>上传文件
+          </el-button>
+        </el-upload>
+      </div>
+      <div v-if="files.length" class="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <a
+          v-for="f in files" :key="f.id"
+          :href="`/v1/projects/${projectId}/files/${f.id}/download`"
+          class="card p-4 flex items-start gap-3 no-underline text-inherit hover:shadow-md hover:border-[var(--color-border-strong)] transition-all"
+        >
+          <div class="shrink-0 w-10 h-10 rounded-md flex items-center justify-center text-lg"
+               :style="{ background: fileIconBg(f.mime_type), color: fileIconColor(f.mime_type) }">
+            <el-icon :size="20">
+              <component :is="fileIconComp(f.mime_type)" />
+            </el-icon>
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-medium text-[var(--color-text)] truncate">{{ f.original_name }}</div>
+            <div class="text-xs text-[var(--color-text-tertiary)] mt-1">
+              {{ formatSize(f.size_bytes) }} · {{ relativeTime(f.created_at) }}
+            </div>
+          </div>
+        </a>
+      </div>
+      <div v-else class="card p-12 text-center">
+        <div class="w-14 h-14 rounded-full mx-auto flex items-center justify-center mb-3"
+             style="background: var(--color-surface-hover);">
+          <el-icon :size="24" class="text-[var(--color-text-tertiary)]"><FolderOpened /></el-icon>
+        </div>
+        <p class="text-sm text-[var(--color-text-secondary)]">暂无文件，点击上方按钮上传</p>
+      </div>
+    </div>
+
+    <!-- Members tab -->
+    <div v-show="tab === 'members'">
+      <div class="card p-4 mb-4 flex items-end gap-3 flex-wrap">
+        <div class="flex-1 min-w-[200px]">
+          <label class="text-xs text-[var(--color-text-secondary)] mb-1 block">用户 ID</label>
+          <el-input v-model="memberUserId" placeholder="usr_xxx" />
+        </div>
+        <div>
+          <label class="text-xs text-[var(--color-text-secondary)] mb-1 block">权限</label>
+          <el-select v-model="memberAccess" class="!w-32">
+            <el-option label="只读" value="viewer" />
+            <el-option label="可编辑" value="editor" />
+          </el-select>
+        </div>
+        <el-button type="primary" @click="submitMember">
+          <el-icon class="mr-1"><Plus /></el-icon>添加成员
         </el-button>
       </div>
+      <div v-if="members.length" class="space-y-2">
+        <div v-for="m in members" :key="m.subject_id"
+             class="card p-4 flex items-center gap-3">
+          <Avatar :name="m.display_name" :seed="m.subject_id" :size="36" />
+          <div class="flex-1 min-w-0">
+            <div class="text-sm font-medium text-[var(--color-text)] truncate">{{ m.display_name }}</div>
+            <div class="text-xs text-[var(--color-text-tertiary)] mt-0.5">{{ m.user_id }}</div>
+          </div>
+          <span class="badge" :class="m.access_level === 'editor' ? 'badge-success' : 'badge-neutral'">
+            {{ m.access_level === 'editor' ? '可编辑' : '只读' }}
+          </span>
+        </div>
+      </div>
+      <div v-else class="card p-12 text-center text-sm text-[var(--color-text-secondary)]">
+        暂无共享成员
+      </div>
     </div>
 
-    <el-tabs v-model="tab" class="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg">
-      <!-- Document tab -->
-      <el-tab-pane label="文档" name="document">
-        <div class="p-4">
-          <div class="mb-3">
-            <el-input v-model="commitMessage" placeholder="提交说明（可选）" size="small" class="!w-64" />
-          </div>
-          <div class="grid grid-cols-2 gap-4 min-h-[580px]">
-            <div class="flex flex-col">
-              <div class="flex items-center gap-0.5 mb-2 pb-2 border-b border-[var(--color-border)]">
-                <el-button size="small" @click="insertMarkdown('**', '**')" title="粗体">
-                  <strong>B</strong>
-                </el-button>
-                <el-button size="small" @click="insertMarkdown('*', '*')" title="斜体">
-                  <em>I</em>
-                </el-button>
-                <el-button size="small" @click="insertMarkdown('### ', '')" title="标题">H</el-button>
-                <el-button size="small" @click="insertMarkdown('- ', '')" title="无序列表">•</el-button>
-                <el-button size="small" @click="insertMarkdown('1. ', '')" title="有序列表">1.</el-button>
-                <el-button size="small" @click="insertMarkdown('> ', '')" title="引用">"</el-button>
-                <el-button size="small" @click="insertMarkdown('`', '`')" title="行内代码">&lt;/&gt;</el-button>
-                <el-button size="small" @click="insertMarkdown('\n```\n', '\n```\n')" title="代码块">{ }</el-button>
-                <el-button size="small" @click="insertMarkdown('[', '](url)')" title="链接">🔗</el-button>
-              </div>
-              <textarea
-                ref="editorRef"
-                v-model="markdown"
-                class="flex-1 w-full resize-none rounded border border-[var(--color-border)] p-3 font-mono text-sm focus:outline-none focus:border-[var(--color-primary)] bg-[var(--color-bg)] text-[var(--color-text)]"
-                @input="queueSave"
-              />
-            </div>
-            <article class="markdown-preview overflow-auto rounded border border-[var(--color-border)] p-4 bg-[var(--color-bg)]" v-html="renderedMarkdown" />
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <!-- History tab -->
-      <el-tab-pane label="历史" name="commits">
-        <div class="p-4">
-          <el-timeline v-if="commits.length">
-            <el-timeline-item
-              v-for="commit in commits"
-              :key="commit.id"
-              :timestamp="formatTime(commit.created_at)"
-              placement="top"
-              :color="commit.commit_no === head?.commit_no ? '#409eff' : '#909399'"
-            >
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <div class="flex items-center gap-2 mb-1">
-                    <el-tag size="small" :type="commit.commit_no === head?.commit_no ? 'primary' : 'info'">
-                      v{{ commit.commit_no }}
-                    </el-tag>
-                    <span class="text-sm font-medium">{{ commit.message || '无提交说明' }}</span>
-                  </div>
-                  <p class="text-xs text-[var(--color-text-secondary)] m-0">
-                    {{ commit.author_user_id === head?.author_user_id ? '提交者' : '作者' }} · {{ commit.created_at ? formatTime(commit.created_at) : '' }}
-                  </p>
-                </div>
-                <div class="flex gap-2 flex-shrink-0">
-                  <el-button size="small" @click="viewDiff(commit)">查看差异</el-button>
-                  <el-button size="small" type="warning" @click="confirmRollback(commit.id)">回滚</el-button>
-                </div>
-              </div>
-            </el-timeline-item>
-          </el-timeline>
-          <el-empty v-else description="暂无提交历史" />
-        </div>
-      </el-tab-pane>
-
-      <!-- Files tab -->
-      <el-tab-pane label="文件" name="files">
-        <div class="p-4">
-          <div class="mb-4">
-            <el-upload :auto-upload="false" :on-change="handleFile">
-              <el-button type="primary">上传文件</el-button>
-            </el-upload>
-          </div>
-          <el-table :data="files" v-if="files.length">
-            <el-table-column label="文件名" min-width="260">
-              <template #default="{ row }">
-                <div class="flex items-center gap-2">
-                  <span class="text-lg">{{ fileIcon(row.mime_type) }}</span>
-                  <span>{{ row.original_name }}</span>
-                </div>
-              </template>
-            </el-table-column>
-            <el-table-column label="大小" width="120">
-              <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="120">
-              <template #default="{ row }">
-                <a :href="`/v1/projects/${projectId}/files/${row.id}/download`" class="text-[var(--color-primary)] no-underline">下载</a>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-empty v-else description="暂无文件" />
-        </div>
-      </el-tab-pane>
-
-      <!-- Sharing tab -->
-      <el-tab-pane label="共享" name="members">
-        <div class="p-4 space-y-5">
-          <div class="flex items-end gap-3 flex-wrap">
-            <el-form-item label="用户 ID" class="!mb-0">
-              <el-input v-model="memberUserId" placeholder="usr_xxx" />
-            </el-form-item>
-            <el-form-item label="权限" class="!mb-0">
-              <el-select v-model="memberAccess" class="!w-28">
-                <el-option label="只读" value="viewer" />
-                <el-option label="可编辑" value="editor" />
-              </el-select>
-            </el-form-item>
-            <el-button type="primary" @click="submitMember">添加</el-button>
-          </div>
-          <el-table :data="members" v-if="members.length">
-            <el-table-column prop="display_name" label="用户" min-width="200" />
-            <el-table-column label="权限" width="120">
-              <template #default="{ row }">
-                <el-tag :type="row.access_level === 'editor' ? 'success' : 'info'">
-                  {{ row.access_level === 'editor' ? '可编辑' : '只读' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-empty v-else description="暂无共享成员" />
-        </div>
-      </el-tab-pane>
-    </el-tabs>
-
-    <!-- Rollback confirmation -->
-    <el-dialog v-model="rollbackDialog" title="确认回滚" width="420px">
-      <p>确定要回滚到版本 {{ rollbackTarget?.commit_no }} 吗？回滚会创建一个新的提交，不会删除历史记录。</p>
+    <!-- Commit dialog -->
+    <el-dialog v-model="commitDialog" title="提交更改" width="480px">
+      <el-form label-position="top">
+        <el-form-item label="提交说明">
+          <el-input
+            v-model="commitMessage"
+            type="textarea" :rows="3"
+            placeholder="简要描述本次改动，例如：更新实验条件"
+          />
+        </el-form-item>
+      </el-form>
       <template #footer>
-        <el-button @click="rollbackDialog = false">取消</el-button>
-        <el-button type="warning" :loading="rolling" @click="doRollback">确认回滚</el-button>
+        <el-button @click="commitDialog = false">取消</el-button>
+        <el-button type="primary" :loading="committing" @click="submitCommit">提交</el-button>
       </template>
     </el-dialog>
 
-    <!-- Diff viewer dialog -->
-    <el-dialog v-model="diffDialog" title="版本差异" width="80%" top="5vh">
-      <div v-if="diffLoading" class="text-center py-8 text-[var(--color-text-secondary)]">加载差异中...</div>
-      <div v-else-if="diffError" class="text-center py-8 text-red-500">{{ diffError }}</div>
-      <pre v-else-if="diffText" class="text-sm font-mono bg-gray-900 text-gray-100 p-4 rounded-lg overflow-auto max-h-[70vh]" v-text="diffText" />
+    <!-- Rollback confirmation -->
+    <el-dialog v-model="rollbackDialog" title="确认回滚" width="440px">
+      <div class="text-sm text-[var(--color-text)]">
+        <p>确认回滚到 <span class="badge badge-accent font-mono">v{{ rollbackTarget?.commit_no }}</span> ？</p>
+        <p class="mt-3 text-[var(--color-text-secondary)]">
+          回滚会基于该版本内容创建一个新的提交，不会删除任何历史记录。
+        </p>
+      </div>
       <template #footer>
-        <el-button @click="diffDialog = false">关闭</el-button>
+        <el-button @click="rollbackDialog = false">取消</el-button>
+        <el-button type="warning" :loading="rolling" @click="doRollback">确认回滚</el-button>
       </template>
     </el-dialog>
   </AppShell>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, markRaw, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
+import {
+  ArrowLeft, Check, Upload, FolderOpened, Plus,
+  EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document,
+} from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
+import PageTabs from '@/components/layout/PageTabs.vue'
+import DiffPane from '@/components/project/DiffPane.vue'
+import Avatar from '@/components/common/Avatar.vue'
 import { renderMarkdown } from '@/markdown'
 import {
   addMember, commitDocument, getCommitDiff, getDocument, getDraft, getProject,
@@ -191,6 +225,7 @@ const projectId = computed(() => route.params.projectId as string)
 const project = ref<Project | null>(null)
 const head = ref<Commit | null>(null)
 const markdown = ref('')
+const originalMarkdown = ref('')
 const commitMessage = ref('')
 const commits = ref<Commit[]>([])
 const files = ref<ProjectFile[]>([])
@@ -199,46 +234,90 @@ const tab = ref('document')
 const draftState = ref('')
 const saveTimer = ref<number | undefined>()
 const committing = ref(false)
+const commitDialog = ref(false)
 const memberUserId = ref('')
 const memberAccess = ref('viewer')
 const editorRef = ref<HTMLTextAreaElement | null>(null)
+
 const rollbackDialog = ref(false)
 const rollbackTarget = ref<Commit | null>(null)
 const rolling = ref(false)
-const diffDialog = ref(false)
-const diffText = ref('')
+
+const selectedCommitId = ref<string | null>(null)
+const currentDiff = ref<any>(null)
 const diffLoading = ref(false)
-const diffError = ref('')
+
 const renderedMarkdown = computed(() => renderMarkdown(markdown.value))
+const hasChanges = computed(() => markdown.value !== originalMarkdown.value)
+
+const draftBadgeClass = computed(() => {
+  if (draftState.value === '已保存') return 'badge-success'
+  if (draftState.value.includes('保存中') || draftState.value.includes('未保存')) return 'badge-warning'
+  return 'badge-neutral'
+})
+const draftDotClass = computed(() => {
+  if (draftState.value === '已保存') return 'bg-[var(--color-success)]'
+  if (draftState.value.includes('保存中')) return 'bg-[var(--color-warning)] animate-pulse'
+  return 'bg-[var(--color-text-tertiary)]'
+})
+
+const selectedCommit = computed(() =>
+  commits.value.find((c) => c.id === selectedCommitId.value) || null,
+)
+
+const tabs = [
+  { label: '文档', value: 'document', icon: markRaw(EditPen) },
+  { label: '历史', value: 'commits', icon: markRaw(More) },
+  { label: '文件', value: 'files', icon: markRaw(Files) },
+  { label: '共享', value: 'members', icon: markRaw(Document) },
+]
+
+const toolbarButtons = [
+  { title: '粗体', before: '**', after: '**', icon: markRaw(EditPen) },
+  { title: '斜体', before: '*', after: '*', icon: markRaw(MagicStick) },
+  { title: '标题', before: '### ', after: '', icon: markRaw(Document) },
+  { title: '列表', before: '- ', after: '', icon: markRaw(List) },
+  { title: '引用', before: '> ', after: '', icon: markRaw(ChatDotRound) },
+  { title: '链接', before: '[', after: '](url)', icon: markRaw(Link) },
+  { title: '图片', before: '![](', after: ')', icon: markRaw(Picture) },
+]
 
 onMounted(load)
+
+// Reload diff when selection changes.
+watch(selectedCommitId, async (id) => {
+  if (!id) { currentDiff.value = null; return }
+  await loadDiff(id)
+})
 
 async function load() {
   project.value = await getProject(projectId.value)
   head.value = await getDocument(projectId.value)
-  markdown.value = head.value.content_markdown || ''
+  const initial = head.value.content_markdown || ''
+  markdown.value = initial
+  originalMarkdown.value = initial
   const draft = await getDraft(projectId.value)
   if ('dirty' in draft && draft.dirty && draft.base_commit_id === head.value.id) {
     markdown.value = draft.content_markdown
-    draftState.value = '已恢复未保存的草稿'
+    draftState.value = '有未保存的草稿'
   }
   await loadSecondary()
 }
 
 async function loadSecondary() {
   commits.value = await listCommits(projectId.value)
+  if (commits.value.length && !selectedCommitId.value) {
+    selectedCommitId.value = commits.value[0].id
+  }
   files.value = await listFiles(projectId.value)
   try { members.value = await listMembers(projectId.value) } catch { members.value = [] }
 }
 
 function accessLabel(level?: string) {
-  if (level === 'owner') return '负责人'
-  if (level === 'editor') return '编辑'
-  if (level === 'viewer') return '只读'
-  return level || ''
+  const map: Record<string, string> = { owner: '我负责', editor: '可编辑', viewer: '只读' }
+  return map[level || ''] || (level || '')
 }
 
-// ---- Toolbar helpers ----
 function insertMarkdown(before: string, after: string) {
   const el = editorRef.value
   if (!el) return
@@ -247,7 +326,6 @@ function insertMarkdown(before: string, after: string) {
   const selected = markdown.value.substring(start, end)
   markdown.value = markdown.value.substring(0, start) + before + selected + after + markdown.value.substring(end)
   queueSave()
-  // Restore cursor position
   requestAnimationFrame(() => {
     el.focus()
     el.selectionStart = start + before.length
@@ -255,19 +333,24 @@ function insertMarkdown(before: string, after: string) {
   })
 }
 
-// ---- Draft ----
 function queueSave() {
-  draftState.value = '保存中…'
+  if (markdown.value === originalMarkdown.value) {
+    draftState.value = ''
+    return
+  }
+  draftState.value = '保存中'
   window.clearTimeout(saveTimer.value)
   saveTimer.value = window.setTimeout(async () => {
     if (!head.value) return
-    await saveDraft(projectId.value, { base_commit_id: head.value.id, content_markdown: markdown.value })
-    draftState.value = '已保存'
-    setTimeout(() => { if (draftState.value === '已保存') draftState.value = '' }, 3000)
+    try {
+      await saveDraft(projectId.value, { base_commit_id: head.value.id, content_markdown: markdown.value })
+      draftState.value = '已保存'
+    } catch {
+      draftState.value = '保存失败'
+    }
   }, 700)
 }
 
-// ---- Commit ----
 async function submitCommit() {
   if (!head.value) return
   committing.value = true
@@ -277,16 +360,33 @@ async function submitCommit() {
       content_markdown: markdown.value,
       message: commitMessage.value || '更新文档',
     })
+    originalMarkdown.value = markdown.value
     commitMessage.value = ''
+    commitDialog.value = false
     draftState.value = ''
     ElMessage.success('已提交')
     await loadSecondary()
   } catch { ElMessage.error('提交失败，可能存在版本冲突') } finally { committing.value = false }
 }
 
-// ---- Rollback ----
-function confirmRollback(commitId: string) {
-  rollbackTarget.value = commits.value.find(c => c.id === commitId) || null
+function selectCommit(commit: Commit) {
+  selectedCommitId.value = commit.id
+}
+
+async function loadDiff(commitId: string) {
+  diffLoading.value = true
+  try {
+    const commit = commits.value.find((c) => c.id === commitId)
+    currentDiff.value = await getCommitDiff(projectId.value, commitId, commit?.parent_commit_id || undefined)
+  } catch {
+    currentDiff.value = null
+  } finally {
+    diffLoading.value = false
+  }
+}
+
+function confirmRollback(commit: Commit) {
+  rollbackTarget.value = commit
   rollbackDialog.value = true
 }
 
@@ -295,28 +395,17 @@ async function doRollback() {
   rolling.value = true
   try {
     head.value = await rollbackCommit(projectId.value, rollbackTarget.value.id, head.value.id)
-    markdown.value = head.value.content_markdown || markdown.value
+    const content = head.value.content_markdown || markdown.value
+    markdown.value = content
+    originalMarkdown.value = content
     ElMessage.success('已回滚为新版本')
     rollbackDialog.value = false
+    selectedCommitId.value = null
     await loadSecondary()
+    tab.value = 'document'
   } catch { ElMessage.error('回滚失败') } finally { rolling.value = false }
 }
 
-// ---- Diff ----
-async function viewDiff(commit: Commit) {
-  diffDialog.value = true
-  diffLoading.value = true
-  diffError.value = ''
-  diffText.value = ''
-  try {
-    const result = await getCommitDiff(projectId.value, commit.id, commit.parent_commit_id || undefined)
-    diffText.value = result.diff_unified || '无差异'
-  } catch {
-    diffError.value = '加载差异失败'
-  } finally { diffLoading.value = false }
-}
-
-// ---- Files ----
 async function handleFile(upload: UploadFile) {
   if (!upload.raw) return
   await uploadFile(projectId.value, upload.raw)
@@ -324,14 +413,33 @@ async function handleFile(upload: UploadFile) {
   files.value = await listFiles(projectId.value)
 }
 
-function fileIcon(mime: string) {
-  if (mime.startsWith('image/')) return '🖼️'
-  if (mime.includes('pdf')) return '📄'
-  if (mime.includes('word') || mime.includes('document')) return '📝'
-  if (mime.includes('sheet') || mime.includes('excel')) return '📊'
-  if (mime.includes('zip') || mime.includes('gzip') || mime.includes('rar')) return '📦'
-  if (mime.startsWith('text/')) return '📃'
-  return '📎'
+async function submitMember() {
+  if (!memberUserId.value.trim()) return
+  try {
+    await addMember(projectId.value, memberUserId.value, memberAccess.value)
+    ElMessage.success('已添加共享')
+    memberUserId.value = ''
+    members.value = await listMembers(projectId.value)
+  } catch {
+    ElMessage.error('添加失败，检查用户 ID 是否存在')
+  }
+}
+
+function fileIconComp(mime: string) {
+  if (mime.startsWith('image/')) return Picture
+  return Document
+}
+function fileIconBg(mime: string) {
+  if (mime.startsWith('image/')) return 'var(--color-success-subtle)'
+  if (mime.includes('pdf')) return 'var(--color-danger-subtle)'
+  if (mime.includes('zip') || mime.includes('gzip')) return 'var(--color-warning-subtle)'
+  return 'var(--color-accent-subtle)'
+}
+function fileIconColor(mime: string) {
+  if (mime.startsWith('image/')) return 'var(--color-success)'
+  if (mime.includes('pdf')) return 'var(--color-danger)'
+  if (mime.includes('zip') || mime.includes('gzip')) return 'var(--color-warning)'
+  return 'var(--color-accent)'
 }
 
 function formatSize(bytes: number) {
@@ -340,18 +448,15 @@ function formatSize(bytes: number) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
 }
 
-function formatTime(ms: number) {
+function relativeTime(ms: number) {
   if (!ms) return ''
-  const d = new Date(ms)
-  return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
-
-// ---- Members ----
-async function submitMember() {
-  if (!memberUserId.value) return
-  await addMember(projectId.value, memberUserId.value, memberAccess.value)
-  ElMessage.success('已添加共享')
-  memberUserId.value = ''
-  members.value = await listMembers(projectId.value)
+  const diff = Date.now() - ms
+  const sec = Math.floor(diff / 1000)
+  if (sec < 60) return '刚刚'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟前`
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return `${hour} 小时前`
+  return `${Math.floor(hour / 24)} 天前`
 }
 </script>

@@ -93,16 +93,16 @@
         <div v-else-if="viewMode === 'unified'" class="font-mono text-[12.5px] leading-[1.6]">
           <div v-for="(block, i) in diff.blocks" :key="i">
             <template v-for="(line, li) in block.lines" :key="li">
-              <div v-if="block.op === 'equal'" class="grid grid-cols-[48px_1fr] px-2 text-[var(--color-text-secondary)] whitespace-pre">
+              <div v-if="block.op === 'equal'" class="grid grid-cols-[48px_1fr] px-2 items-start text-[var(--color-text-secondary)] whitespace-pre-wrap break-words">
                 <span class="text-right pr-3 text-[var(--color-text-tertiary)] select-none">{{ block.old_line_start + li }}</span>
                 <span> {{ line || ' ' }}</span>
               </div>
-              <div v-else-if="block.op === 'delete'" class="grid grid-cols-[48px_1fr] px-2 whitespace-pre"
+              <div v-else-if="block.op === 'delete'" class="grid grid-cols-[48px_1fr] px-2 items-start whitespace-pre-wrap break-words"
                    style="background: var(--color-diff-del-bg); color: var(--color-diff-del-fg);">
                 <span class="text-right pr-3 opacity-60 select-none">{{ block.old_line_start + li }}</span>
                 <span>-{{ line || '' }}</span>
               </div>
-              <div v-else-if="block.op === 'insert'" class="grid grid-cols-[48px_1fr] px-2 whitespace-pre"
+              <div v-else-if="block.op === 'insert'" class="grid grid-cols-[48px_1fr] px-2 items-start whitespace-pre-wrap break-words"
                    style="background: var(--color-diff-add-bg); color: var(--color-diff-add-fg);">
                 <span class="text-right pr-3 opacity-60 select-none">{{ block.new_line_start + li }}</span>
                 <span>+{{ line || '' }}</span>
@@ -120,7 +120,7 @@
                 <template v-if="block.op !== 'insert'">
                   <div
                     v-for="(line, li) in block.lines" :key="li"
-                    class="grid grid-cols-[36px_1fr] px-2 whitespace-pre"
+                    class="grid grid-cols-[36px_1fr] px-2 items-start whitespace-pre-wrap break-words"
                     :class="block.op === 'delete' ? '' : 'text-[var(--color-text-secondary)]'"
                     :style="block.op === 'delete' ? 'background: var(--color-diff-del-bg); color: var(--color-diff-del-fg);' : ''"
                   >
@@ -129,8 +129,8 @@
                   </div>
                 </template>
                 <div v-else v-for="li in block.lines.length" :key="li"
-                     class="grid grid-cols-[36px_1fr] px-2 whitespace-pre opacity-30">
-                  <span></span><span> </span>
+                     class="grid grid-cols-[36px_1fr] px-2 opacity-30">
+                  <span></span><span>&nbsp;</span>
                 </div>
               </template>
             </div>
@@ -142,7 +142,7 @@
                 <template v-if="block.op !== 'delete'">
                   <div
                     v-for="(line, li) in block.lines" :key="li"
-                    class="grid grid-cols-[36px_1fr] px-2 whitespace-pre"
+                    class="grid grid-cols-[36px_1fr] px-2 items-start whitespace-pre-wrap break-words"
                     :class="block.op === 'insert' ? '' : 'text-[var(--color-text-secondary)]'"
                     :style="block.op === 'insert' ? 'background: var(--color-diff-add-bg); color: var(--color-diff-add-fg);' : ''"
                   >
@@ -151,8 +151,8 @@
                   </div>
                 </template>
                 <div v-else v-for="li in block.lines.length" :key="li"
-                     class="grid grid-cols-[36px_1fr] px-2 whitespace-pre opacity-30">
-                  <span></span><span> </span>
+                     class="grid grid-cols-[36px_1fr] px-2 opacity-30">
+                  <span></span><span>&nbsp;</span>
                 </div>
               </template>
             </div>

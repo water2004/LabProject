@@ -146,21 +146,38 @@ onMounted(() => {
   setTimeout(() => searchInput.value?.focus?.(), 100)
 })
 
+// Bleve's default HTML formatter wraps matches in <mark>...</mark> tags.
+// We escape all other HTML but preserve <mark> markers, then swap them for
+// styled spans on the way out.
+const HL_OPEN = ''
+const HL_CLOSE = ''
+const MARK_CLASS = 'bg-yellow-200 dark:bg-yellow-500/30 text-[var(--color-text)] rounded px-0.5 font-medium'
+
 function highlightSnippet(snippet: string, keyword: string) {
   if (!snippet) return '<span class="italic text-[var(--color-text-tertiary)]">无摘要</span>'
-  // Bleve's <match> tags → styled highlights.
-  let out = snippet
+
+  // Substitute the Bleve <mark> markers with sentinels so they survive escaping.
+  const withSentinels = snippet
+    .replace(/<mark>/g, HL_OPEN)
+    .replace(/<\/mark>/g, HL_CLOSE)
+
+  // Escape everything else.
+  const escaped = withSentinels
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/&lt;match&gt;/g, '<mark class="bg-yellow-200 dark:bg-yellow-500/30 text-[var(--color-text)] rounded px-0.5 font-medium">')
-    .replace(/&lt;\/match&gt;/g, '</mark>')
-  // Additional keyword highlighting for non-match strings.
+
+  // Restore sentinels as styled <mark> tags.
+  let out = escaped
+    .replaceAll(HL_OPEN, `<mark class="${MARK_CLASS}">`)
+    .replaceAll(HL_CLOSE, '</mark>')
+
+  // If Bleve didn't return highlights, fall back to client-side keyword matching.
   if (keyword && !out.includes('<mark')) {
-    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const escapedKw = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     out = out.replace(
-      new RegExp(escaped, 'gi'),
-      (m) => `<mark class="bg-yellow-200 dark:bg-yellow-500/30 text-[var(--color-text)] rounded px-0.5 font-medium">${m}</mark>`,
+      new RegExp(escapedKw, 'gi'),
+      (m) => `<mark class="${MARK_CLASS}">${m}</mark>`,
     )
   }
   return out

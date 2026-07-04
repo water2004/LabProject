@@ -92,6 +92,35 @@ func (r *Router) health(w http.ResponseWriter, req *http.Request) {
 	util.JSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// baseURL returns the origin (scheme + host) callers should use for shareable
+// absolute URLs. Configured PublicURL wins; otherwise fall back to reconstructing
+// from the request headers so links still work in dev without config.
+func (r *Router) baseURL(req *http.Request) string {
+	if r.cfg.PublicURL != "" {
+		return r.cfg.PublicURL
+	}
+	scheme := "http"
+	if req.TLS != nil {
+		scheme = "https"
+	}
+	if forwarded := req.Header.Get("X-Forwarded-Proto"); forwarded != "" {
+		scheme = forwarded
+	}
+	host := req.Host
+	if forwarded := req.Header.Get("X-Forwarded-Host"); forwarded != "" {
+		host = forwarded
+	}
+	if host == "" {
+		return ""
+	}
+	return scheme + "://" + host
+}
+
+// fileDownloadURL builds a full URL to a project file for embedding in Markdown.
+func (r *Router) fileDownloadURL(req *http.Request, projectID, fileID string) string {
+	return r.baseURL(req) + "/v1/projects/" + projectID + "/files/" + fileID + "/download"
+}
+
 func (r *Router) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		origin := req.Header.Get("Origin")

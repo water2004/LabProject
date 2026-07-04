@@ -143,13 +143,17 @@ func (r *Router) rollbackCommit(w http.ResponseWriter, req *http.Request, actor 
 }
 
 func (r *Router) listFiles(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
-	files, err := r.projects.ListFiles(req.Context(), actor, req.PathValue("project_id"))
+	projectID := req.PathValue("project_id")
+	files, err := r.projects.ListFiles(req.Context(), actor, projectID)
 	if err != nil {
 		util.Error(w, err)
 		return
 	}
 	if files == nil {
 		files = []projectstore.FileRecord{}
+	}
+	for i := range files {
+		files[i].DownloadURL = r.fileDownloadURL(req, projectID, files[i].ID)
 	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": files})
 }
@@ -165,11 +169,13 @@ func (r *Router) uploadFile(w http.ResponseWriter, req *http.Request, actor perm
 		return
 	}
 	defer file.Close()
-	record, err := r.projects.UploadFile(req.Context(), actor, req.PathValue("project_id"), header.Filename, header.Header.Get("Content-Type"), file)
+	projectID := req.PathValue("project_id")
+	record, err := r.projects.UploadFile(req.Context(), actor, projectID, header.Filename, header.Header.Get("Content-Type"), file)
 	if err != nil {
 		util.Error(w, err)
 		return
 	}
+	record.DownloadURL = r.fileDownloadURL(req, projectID, record.ID)
 	util.JSON(w, http.StatusCreated, record)
 }
 

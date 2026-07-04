@@ -51,6 +51,7 @@ export interface ProjectFile {
   sha256: string
   mime_type: string
   created_at: number
+  download_url?: string
 }
 
 export interface ProjectMember {

@@ -4,6 +4,10 @@
 server:
   http_addr: ":8080"
   secure_cookies: false
+  # Public origin for shareable links (e.g. pasted-image URLs in Markdown).
+  # Leave empty in dev — the backend then falls back to the request's own host.
+  # Example for production: "https://lab.example.com"
+  public_url: ""
 
 database:
   url: "postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable"

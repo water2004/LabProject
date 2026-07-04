@@ -48,6 +48,8 @@ type FileRecord struct {
 	UploaderSubjectID string `json:"uploader_subject_id"`
 	UploaderUserID    string `json:"uploader_user_id"`
 	CreatedAt         int64  `json:"created_at"`
+	// DownloadURL is populated by the HTTP layer at response time (never persisted).
+	DownloadURL string `json:"download_url,omitempty"`
 }
 
 func Open(path string) (*Store, error) {

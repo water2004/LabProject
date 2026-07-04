@@ -11,6 +11,7 @@ import (
 
 type Config struct {
 	HTTPAddr        string
+	PublicURL       string // e.g. https://lab.example.com — used to build absolute URLs for shareable links
 	DatabaseURL     string
 	StorageDir      string
 	SearchIndexDir  string
@@ -27,6 +28,7 @@ type Config struct {
 type fileConfig struct {
 	Server struct {
 		HTTPAddr      string `yaml:"http_addr"`
+		PublicURL     string `yaml:"public_url"`
 		SecureCookies *bool  `yaml:"secure_cookies"`
 	} `yaml:"server"`
 	Database struct {
@@ -57,13 +59,23 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	applyEnv(&cfg)
+	cfg.PublicURL = normalizePublicURL(cfg.PublicURL)
 	return cfg, nil
 }
 
 func FromEnv() Config {
 	cfg := Defaults()
 	applyEnv(&cfg)
+	cfg.PublicURL = normalizePublicURL(cfg.PublicURL)
 	return cfg
+}
+
+// normalizePublicURL strips any trailing slash so callers can concatenate paths directly.
+func normalizePublicURL(u string) string {
+	for len(u) > 0 && u[len(u)-1] == '/' {
+		u = u[:len(u)-1]
+	}
+	return u
 }
 
 func Defaults() Config {
@@ -97,6 +109,9 @@ func applyFile(cfg *Config, path string) error {
 	}
 	if raw.Server.HTTPAddr != "" {
 		cfg.HTTPAddr = raw.Server.HTTPAddr
+	}
+	if raw.Server.PublicURL != "" {
+		cfg.PublicURL = raw.Server.PublicURL
 	}
 	if raw.Server.SecureCookies != nil {
 		cfg.SecureCookies = *raw.Server.SecureCookies
@@ -136,6 +151,7 @@ func applyFile(cfg *Config, path string) error {
 
 func applyEnv(cfg *Config) {
 	cfg.HTTPAddr = env("HTTP_ADDR", cfg.HTTPAddr)
+	cfg.PublicURL = env("PUBLIC_URL", cfg.PublicURL)
 	cfg.DatabaseURL = env("DATABASE_URL", cfg.DatabaseURL)
 	cfg.StorageDir = env("STORAGE_DIR", cfg.StorageDir)
 	cfg.SearchIndexDir = env("SEARCH_INDEX_DIR", cfg.SearchIndexDir)

@@ -112,7 +112,7 @@
       <div v-if="files.length" class="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         <a
           v-for="f in files" :key="f.id"
-          :href="`/v1/projects/${projectId}/files/${f.id}/download`"
+          :href="f.download_url || `/v1/projects/${projectId}/files/${f.id}/download`"
           class="card p-4 flex items-start gap-3 no-underline text-inherit hover:shadow-md hover:border-[var(--color-border-strong)] transition-all"
         >
           <div class="shrink-0 w-10 h-10 rounded-md flex items-center justify-center text-lg"
@@ -440,7 +440,9 @@ async function uploadPastedImage(blob: File) {
   uploadingPaste.value = true
   try {
     const record = await uploadFile(projectId.value, blob, filename)
-    const link = `/v1/projects/${projectId.value}/files/${record.id}/download`
+    // Prefer the absolute URL the backend computed (respects PUBLIC_URL config).
+    // Fall back to a relative /v1 path if the backend didn't populate it.
+    const link = record.download_url || `/v1/projects/${projectId.value}/files/${record.id}/download`
     const alt = record.original_name || filename
     const finalMd = `![${alt}](${link})`
     markdown.value = markdown.value.replace(placeholder, finalMd)

@@ -39,6 +39,7 @@ services:
         condition: service_healthy
     environment:
       HTTP_ADDR: :8080
+      PUBLIC_URL: ${PUBLIC_URL:-}
       DATABASE_URL: postgres://labproject:labproject@postgres:5432/labproject?sslmode=disable
       STORAGE_DIR: /data
       SEARCH_INDEX_DIR: /data/search/projects.bleve

@@ -1,12 +1,12 @@
 <template>
-  <div class="login-page">
-    <el-card class="login-card">
-      <h2>实验室项目管理</h2>
+  <div class="min-h-screen grid place-items-center p-6 bg-[var(--color-bg)]">
+    <el-card class="w-full max-w-[420px]">
+      <h2 class="text-xl font-semibold text-center mb-4">实验室项目管理</h2>
       <el-skeleton v-if="checking" :rows="4" animated />
       <el-form v-else label-position="top" @submit.prevent="submit">
         <el-alert
           v-if="!initialized"
-          class="setup-alert"
+          class="mb-4"
           title="首次启动需要创建管理员账号"
           type="warning"
           :closable="false"
@@ -20,7 +20,7 @@
         <el-form-item label="密码">
           <el-input v-model="password" type="password" autocomplete="current-password" show-password />
         </el-form-item>
-        <el-button type="primary" native-type="submit" :loading="loading">
+        <el-button type="primary" native-type="submit" :loading="loading" class="w-full">
           {{ initialized ? '登录' : '创建管理员并进入系统' }}
         </el-button>
       </el-form>
@@ -78,20 +78,3 @@ async function submit() {
   }
 }
 </script>
-
-<style scoped>
-.login-page {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-}
-
-.login-card {
-  width: min(420px, 100%);
-}
-
-.setup-alert {
-  margin-bottom: 16px;
-}
-</style>

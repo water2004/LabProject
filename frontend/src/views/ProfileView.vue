@@ -1,16 +1,16 @@
 <template>
   <AppShell>
-    <div class="toolbar">
+    <div class="flex items-center justify-between mb-5">
       <div>
-        <h1>个人账号</h1>
-        <p>维护登录邮箱、显示姓名和密码</p>
+        <h1 class="text-xl font-semibold m-0">个人账号</h1>
+        <p class="text-sm text-[var(--color-text-secondary)] m-0 mt-1">维护登录邮箱、显示姓名和密码</p>
       </div>
       <el-button @click="refreshLogin" :loading="refreshing">刷新登录</el-button>
     </div>
 
-    <div class="profile-grid">
-      <section class="panel">
-        <h2>基本信息</h2>
+    <div class="grid gap-4 md:grid-cols-2">
+      <section class="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-5">
+        <h2 class="text-lg font-semibold mb-4">基本信息</h2>
         <el-form label-position="top" @submit.prevent="saveProfile">
           <el-form-item label="姓名">
             <el-input v-model="profileForm.display_name" autocomplete="name" />
@@ -25,8 +25,8 @@
         </el-form>
       </section>
 
-      <section class="panel">
-        <h2>修改密码</h2>
+      <section class="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-5">
+        <h2 class="text-lg font-semibold mb-4">修改密码</h2>
         <el-form label-position="top" @submit.prevent="savePassword">
           <el-form-item label="当前密码">
             <el-input v-model="passwordForm.current_password" type="password" autocomplete="current-password" show-password />
@@ -52,14 +52,8 @@ const me = ref<User | null>(null)
 const savingProfile = ref(false)
 const savingPassword = ref(false)
 const refreshing = ref(false)
-const profileForm = reactive({
-  display_name: '',
-  email: '',
-})
-const passwordForm = reactive({
-  current_password: '',
-  new_password: '',
-})
+const profileForm = reactive({ display_name: '', email: '' })
+const passwordForm = reactive({ current_password: '', new_password: '' })
 
 onMounted(loadMe)
 
@@ -72,10 +66,7 @@ async function loadMe() {
 async function saveProfile() {
   savingProfile.value = true
   try {
-    me.value = await updateMe({
-      display_name: profileForm.display_name,
-      email: profileForm.email,
-    })
+    me.value = await updateMe({ display_name: profileForm.display_name, email: profileForm.email })
     setCurrentUser(me.value)
     profileForm.display_name = me.value.display_name
     profileForm.email = me.value.email
@@ -119,22 +110,3 @@ function roleLabel(role?: string) {
   return '未分配'
 }
 </script>
-
-<style scoped>
-.profile-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.panel h2 {
-  margin: 0 0 16px;
-  font-size: 18px;
-}
-
-@media (max-width: 900px) {
-  .profile-grid {
-    grid-template-columns: 1fr;
-  }
-}
-</style>

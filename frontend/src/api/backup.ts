@@ -5,6 +5,11 @@ export async function exportFullBackup() {
   return res.data as Blob
 }
 
+export async function exportProject(projectId: string) {
+  const res = await api.get(`/projects/${projectId}/export`, { responseType: 'blob' })
+  return res.data as Blob
+}
+
 export async function importBackup(file: File) {
   const form = new FormData()
   form.append('file', file)

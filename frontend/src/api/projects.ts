@@ -72,6 +72,15 @@ export async function uploadFile(projectId: string, file: File) {
   return res.data
 }
 
+export async function getCommitDiff(projectId: string, commitId: string, against?: string) {
+  const params = against ? { against } : undefined
+  const res = await api.get<{ diff_unified: string; target_commit_id: string; base_commit_id: string }>(
+    `/projects/${projectId}/commits/${commitId}/diff`,
+    { params },
+  )
+  return res.data
+}
+
 export async function listMembers(projectId: string) {
   const res = await api.get<{ items: ProjectMember[] }>(`/projects/${projectId}/members`)
   return res.data.items

@@ -1,22 +1,22 @@
 <template>
   <AppShell>
-    <div class="toolbar">
+    <div class="flex items-center justify-between mb-5">
       <div>
-        <h1>备份与恢复</h1>
-        <p>导出系统备份，或上传备份 ZIP 恢复项目。</p>
+        <h1 class="text-xl font-semibold m-0">备份与恢复</h1>
+        <p class="text-sm text-[var(--color-text-secondary)] m-0 mt-1">导出系统备份，或上传备份 ZIP 恢复项目</p>
       </div>
     </div>
 
-    <div class="backup-grid">
-      <section class="panel">
-        <h3>全量备份</h3>
-        <p>导出项目元数据、项目 SQLite 和全部项目文件。</p>
+    <div class="grid gap-4 md:grid-cols-2">
+      <section class="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-5">
+        <h2 class="text-lg font-semibold mb-2">全量备份</h2>
+        <p class="text-sm text-[var(--color-text-secondary)] mb-4">导出项目元数据、项目 SQLite 和全部项目文件</p>
         <el-button type="primary" :loading="exporting" @click="downloadBackup">导出 ZIP</el-button>
       </section>
 
-      <section class="panel">
-        <h3>导入备份</h3>
-        <p>上传由系统导出的备份 ZIP。导入时要求项目 owner 用户仍然存在。</p>
+      <section class="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-5">
+        <h2 class="text-lg font-semibold mb-2">导入备份</h2>
+        <p class="text-sm text-[var(--color-text-secondary)] mb-4">上传由系统导出的备份 ZIP。导入时要求项目 owner 用户仍然存在</p>
         <el-upload :auto-upload="false" :on-change="handleImport" accept=".zip">
           <el-button>选择 ZIP 并导入</el-button>
         </el-upload>
@@ -60,17 +60,3 @@ async function handleImport(upload: UploadFile) {
   }
 }
 </script>
-
-<style scoped>
-.backup-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-@media (max-width: 900px) {
-  .backup-grid {
-    grid-template-columns: 1fr;
-  }
-}
-</style>

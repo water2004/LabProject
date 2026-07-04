@@ -68,6 +68,9 @@ func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor 
 		util.Error(w, err)
 		return
 	}
+	if users == nil {
+		users = []database.User{}
+	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": users})
 }
 

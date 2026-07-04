@@ -5,7 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
+	"labproject/backend/internal/projectstore"
+	"labproject/backend/internal/search"
 	projectsvc "labproject/backend/internal/service/project"
 	"labproject/backend/internal/util"
 )
@@ -15,6 +18,9 @@ func (r *Router) listProjects(w http.ResponseWriter, req *http.Request, actor pe
 	if err != nil {
 		util.Error(w, err)
 		return
+	}
+	if projects == nil {
+		projects = []database.Project{}
 	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": projects})
 }
@@ -98,6 +104,9 @@ func (r *Router) listCommits(w http.ResponseWriter, req *http.Request, actor per
 		util.Error(w, err)
 		return
 	}
+	if commits == nil {
+		commits = []projectstore.Commit{}
+	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": commits})
 }
 
@@ -138,6 +147,9 @@ func (r *Router) listFiles(w http.ResponseWriter, req *http.Request, actor permi
 	if err != nil {
 		util.Error(w, err)
 		return
+	}
+	if files == nil {
+		files = []projectstore.FileRecord{}
 	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": files})
 }
@@ -180,6 +192,9 @@ func (r *Router) listMembers(w http.ResponseWriter, req *http.Request, actor per
 	if err != nil {
 		util.Error(w, err)
 		return
+	}
+	if members == nil {
+		members = []database.ProjectMember{}
 	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": members})
 }
@@ -226,6 +241,9 @@ func (r *Router) searchProjects(w http.ResponseWriter, req *http.Request, actor 
 	if err != nil {
 		util.Error(w, err)
 		return
+	}
+	if results == nil {
+		results = []search.Result{}
 	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": results})
 }

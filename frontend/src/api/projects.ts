@@ -2,8 +2,8 @@ import { api } from './client'
 import type { Commit, Draft, Project, ProjectFile, ProjectMember } from './types'
 
 export async function listProjects() {
-  const res = await api.get<{ items: Project[] }>('/projects')
-  return res.data.items
+  const res = await api.get<{ items: Project[] | null }>('/projects')
+  return res.data.items ?? []
 }
 
 export async function createProject(input: {
@@ -48,8 +48,8 @@ export async function commitDocument(projectId: string, input: {
 }
 
 export async function listCommits(projectId: string) {
-  const res = await api.get<{ items: Commit[] }>(`/projects/${projectId}/commits`)
-  return res.data.items
+  const res = await api.get<{ items: Commit[] | null }>(`/projects/${projectId}/commits`)
+  return res.data.items ?? []
 }
 
 export async function rollbackCommit(projectId: string, commitId: string, baseCommitId: string) {
@@ -61,8 +61,8 @@ export async function rollbackCommit(projectId: string, commitId: string, baseCo
 }
 
 export async function listFiles(projectId: string) {
-  const res = await api.get<{ items: ProjectFile[] }>(`/projects/${projectId}/files`)
-  return res.data.items
+  const res = await api.get<{ items: ProjectFile[] | null }>(`/projects/${projectId}/files`)
+  return res.data.items ?? []
 }
 
 export async function uploadFile(projectId: string, file: File) {
@@ -82,8 +82,8 @@ export async function getCommitDiff(projectId: string, commitId: string, against
 }
 
 export async function listMembers(projectId: string) {
-  const res = await api.get<{ items: ProjectMember[] }>(`/projects/${projectId}/members`)
-  return res.data.items
+  const res = await api.get<{ items: ProjectMember[] | null }>(`/projects/${projectId}/members`)
+  return res.data.items ?? []
 }
 
 export async function addMember(projectId: string, userId: string, accessLevel: string) {

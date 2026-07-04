@@ -22,8 +22,8 @@ export async function changeMyPassword(input: {
 }
 
 export async function listUsers() {
-  const res = await api.get<{ items: User[] }>('/admin/users')
-  return res.data.items
+  const res = await api.get<{ items: User[] | null }>('/admin/users')
+  return res.data.items ?? []
 }
 
 export async function createProjectLeader(input: {

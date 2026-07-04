@@ -84,6 +84,14 @@ func (r *Router) saveDraft(w http.ResponseWriter, req *http.Request, actor permi
 	util.JSON(w, http.StatusOK, draft)
 }
 
+func (r *Router) discardDraft(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	if err := r.projects.DiscardDraft(req.Context(), actor, req.PathValue("project_id")); err != nil {
+		util.Error(w, err)
+		return
+	}
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (r *Router) commitDocument(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	var input projectsvc.CommitInput
 	if err := util.DecodeJSON(req, &input); err != nil {

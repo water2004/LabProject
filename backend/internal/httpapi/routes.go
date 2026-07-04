@@ -20,6 +20,7 @@ func (r *Router) routes() {
 	r.mux.HandleFunc("GET /v1/projects/{project_id}/document", r.auth(r.headDocument))
 	r.mux.HandleFunc("GET /v1/projects/{project_id}/draft", r.auth(r.draft))
 	r.mux.HandleFunc("PUT /v1/projects/{project_id}/draft", r.auth(r.saveDraft))
+	r.mux.HandleFunc("DELETE /v1/projects/{project_id}/draft", r.auth(r.discardDraft))
 	r.mux.HandleFunc("POST /v1/projects/{project_id}/commits", r.auth(r.commitDocument))
 	r.mux.HandleFunc("GET /v1/projects/{project_id}/commits", r.auth(r.listCommits))
 	r.mux.HandleFunc("GET /v1/projects/{project_id}/commits/{commit_id}", r.auth(r.commitDetail))

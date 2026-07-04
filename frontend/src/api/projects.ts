@@ -38,6 +38,10 @@ export async function saveDraft(projectId: string, input: {
   return res.data
 }
 
+export async function discardDraft(projectId: string) {
+  return api.delete(`/projects/${projectId}/draft`)
+}
+
 export async function commitDocument(projectId: string, input: {
   base_commit_id: string
   content_markdown: string

@@ -24,16 +24,36 @@
           </div>
           <p v-if="project?.description" class="mt-2 text-sm text-[var(--color-text-secondary)]">{{ project.description }}</p>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <el-button
-            v-if="tab === 'document'"
-            type="primary"
-            :loading="committing"
-            :disabled="!head || !hasChanges"
-            @click="commitDialog = true"
-          >
-            <el-icon class="mr-1"><Check /></el-icon>提交更改
-          </el-button>
+        <div v-if="tab === 'document'" class="flex items-center gap-2 shrink-0">
+          <template v-if="mode === 'read'">
+            <el-button
+              :disabled="!head || !canEditDocument"
+              @click="enterEditMode"
+            >
+              <el-icon class="mr-1"><EditPen /></el-icon>{{ hasDraftOnLoad ? '继续编辑' : '编辑' }}
+            </el-button>
+          </template>
+          <template v-else>
+            <el-button
+              v-if="hasChanges"
+              type="warning"
+              plain
+              @click="discardDialog = true"
+            >
+              <el-icon class="mr-1"><Delete /></el-icon>放弃更改
+            </el-button>
+            <el-button @click="exitEditMode">
+              <el-icon class="mr-1"><View /></el-icon>预览
+            </el-button>
+            <el-button
+              type="primary"
+              :loading="committing"
+              :disabled="!head || !hasChanges"
+              @click="commitDialog = true"
+            >
+              <el-icon class="mr-1"><Check /></el-icon>提交更改
+            </el-button>
+          </template>
         </div>
       </div>
     </div>
@@ -45,8 +65,35 @@
 
     <!-- Document tab -->
     <div v-show="tab === 'document'">
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-[600px]">
-        <!-- Editor -->
+      <!-- Read mode: full-width rendered preview -->
+      <div v-if="mode === 'read'" class="card overflow-hidden">
+        <div v-if="hasDraftOnLoad" class="px-4 py-3 border-b border-[var(--color-border)] flex items-center justify-between gap-3 flex-wrap bg-[var(--color-accent-subtle)]">
+          <div class="flex items-center gap-2 text-sm text-[var(--color-text)]">
+            <el-icon :size="16" class="text-[var(--color-accent)]"><InfoFilled /></el-icon>
+            <span>你有一份未提交的草稿</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="enterEditMode">继续编辑</el-button>
+            <el-button size="small" plain type="warning" @click="discardDialog = true">放弃草稿</el-button>
+          </div>
+        </div>
+        <article
+          v-if="markdown.trim()"
+          class="markdown-preview p-6 sm:p-8 max-w-none"
+          v-html="renderedMarkdown"
+        />
+        <div v-else class="py-20 px-6 text-center">
+          <div class="w-14 h-14 rounded-full mx-auto flex items-center justify-center mb-3"
+               style="background: var(--color-surface-hover);">
+            <el-icon :size="24" class="text-[var(--color-text-tertiary)]"><Document /></el-icon>
+          </div>
+          <p class="text-sm text-[var(--color-text-secondary)] mb-3">该项目文档还是空的</p>
+          <el-button v-if="canEditDocument" type="primary" @click="enterEditMode">开始编辑</el-button>
+        </div>
+      </div>
+
+      <!-- Edit mode: split editor + preview -->
+      <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-[600px]">
         <div class="card overflow-hidden flex flex-col relative">
           <div class="flex items-center gap-1 px-3 py-2 border-b border-[var(--color-border)] overflow-x-auto scrollbar-none">
             <button v-for="b in toolbarButtons" :key="b.title"
@@ -72,7 +119,6 @@
             上传粘贴的图片…
           </div>
         </div>
-        <!-- Preview -->
         <div class="card overflow-hidden flex flex-col">
           <div class="px-4 py-2 border-b border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)] uppercase tracking-wider">
             实时预览
@@ -234,6 +280,20 @@
       </template>
     </el-dialog>
 
+    <!-- Discard draft confirmation -->
+    <el-dialog v-model="discardDialog" title="放弃未保存的更改" width="440px">
+      <div class="text-sm text-[var(--color-text)]">
+        <p>确认放弃当前所有未提交的更改？</p>
+        <p class="mt-3 text-[var(--color-text-secondary)]">
+          文档会恢复到 <span class="badge badge-neutral font-mono text-[11px]">v{{ head?.commit_no || '-' }}</span> 的内容，草稿会从服务器删除，此操作不可撤销。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="discardDialog = false">取消</el-button>
+        <el-button type="warning" :loading="discarding" @click="doDiscardDraft">放弃更改</el-button>
+      </template>
+    </el-dialog>
+
     <!-- Rollback confirmation -->
     <el-dialog v-model="rollbackDialog" title="确认回滚" width="440px">
       <div class="text-sm text-[var(--color-text)]">
@@ -258,7 +318,7 @@ import { computed, markRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
 import {
-  ArrowLeft, Check, Close, Upload, Plus,
+  ArrowLeft, Check, Close, Upload, Plus, Delete, View, InfoFilled,
   EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document,
 } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
@@ -268,7 +328,7 @@ import FilePreview from '@/components/project/FilePreview.vue'
 import Avatar from '@/components/common/Avatar.vue'
 import { renderMarkdown } from '@/markdown'
 import {
-  addMember, commitDocument, getCommitDiff, getDocument, getDraft, getProject,
+  addMember, commitDocument, discardDraft, getCommitDiff, getDocument, getDraft, getProject,
   listCommits, listFiles, listMembers, rollbackCommit, saveDraft, uploadFile,
   type Commit, type Project, type ProjectFile, type ProjectMember,
 } from '@/api'
@@ -286,6 +346,10 @@ const fileDragActive = ref(false)
 const uploadQueue = ref<{ id: number; name: string; status: 'uploading' | 'done' | 'error' }[]>([])
 const members = ref<ProjectMember[]>([])
 const tab = ref('document')
+const mode = ref<'read' | 'edit'>('read')
+const hasDraftOnLoad = ref(false) // whether the initial load found a server draft
+const discardDialog = ref(false)
+const discarding = ref(false)
 const draftState = ref('')
 const draftSavedAt = ref<number | null>(null)
 const saveTimer = ref<number | undefined>()
@@ -309,6 +373,10 @@ const diffLoading = ref(false)
 
 const renderedMarkdown = computed(() => renderMarkdown(markdown.value))
 const hasChanges = computed(() => markdown.value !== originalMarkdown.value)
+const canEditDocument = computed(() => {
+  const level = project.value?.my_access_level
+  return level === 'owner' || level === 'editor'
+})
 
 const draftBadgeClass = computed(() => {
   if (draftState.value.startsWith('已保存')) return 'badge-success'
@@ -362,12 +430,14 @@ async function load() {
   const initial = head.value.content_markdown || ''
   markdown.value = initial
   originalMarkdown.value = initial
+  hasDraftOnLoad.value = false
   const draft = await getDraft(projectId.value)
   if ('dirty' in draft && draft.base_commit_id === head.value.id && draft.content_hash) {
-    // Server-side draft exists — restore it.
+    // Server-side draft exists.
     if (draft.content_markdown !== initial) {
       markdown.value = draft.content_markdown
       draftState.value = '已恢复远端草稿'
+      hasDraftOnLoad.value = true
     } else {
       draftState.value = '已保存'
     }
@@ -614,9 +684,46 @@ async function submitCommit() {
     commitDialog.value = false
     draftState.value = ''
     draftSavedAt.value = null
+    hasDraftOnLoad.value = false
+    mode.value = 'read'
     ElMessage.success('已提交')
     await loadSecondary()
   } catch { ElMessage.error('提交失败，可能存在版本冲突') } finally { committing.value = false }
+}
+
+function enterEditMode() {
+  mode.value = 'edit'
+  // Focus the textarea shortly after the DOM shows it.
+  requestAnimationFrame(() => editorRef.value?.focus())
+}
+
+function exitEditMode() {
+  // Make sure any pending draft save has fired before switching away, so
+  // read mode reflects what's actually persisted.
+  void flushSave()
+  mode.value = 'read'
+}
+
+async function doDiscardDraft() {
+  if (!head.value) return
+  discarding.value = true
+  try {
+    // Cancel any pending autosave so it doesn't re-create the draft after we delete it.
+    window.clearTimeout(saveTimer.value)
+    saveTimer.value = undefined
+    await discardDraft(projectId.value)
+    markdown.value = originalMarkdown.value
+    draftState.value = ''
+    draftSavedAt.value = null
+    hasDraftOnLoad.value = false
+    discardDialog.value = false
+    mode.value = 'read'
+    ElMessage.success('已放弃更改')
+  } catch {
+    ElMessage.error('放弃更改失败')
+  } finally {
+    discarding.value = false
+  }
 }
 
 function selectCommit(commit: Commit) {
@@ -648,11 +755,14 @@ async function doRollback() {
     const content = head.value.content_markdown || markdown.value
     markdown.value = content
     originalMarkdown.value = content
+    draftState.value = ''
+    hasDraftOnLoad.value = false
     ElMessage.success('已回滚为新版本')
     rollbackDialog.value = false
     selectedCommitId.value = null
     await loadSecondary()
     tab.value = 'document'
+    mode.value = 'read'
   } catch { ElMessage.error('回滚失败') } finally { rolling.value = false }
 }
 

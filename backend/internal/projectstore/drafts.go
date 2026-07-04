@@ -26,6 +26,11 @@ func (s *Store) Draft(ctx context.Context, subjectID string) (*Draft, error) {
 	return &d, nil
 }
 
+func (s *Store) DeleteDraft(ctx context.Context, subjectID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM document_drafts WHERE subject_id=?`, subjectID)
+	return err
+}
+
 func (s *Store) SaveDraft(ctx context.Context, subjectID, baseCommitID, markdown string) (Draft, error) {
 	hash := ContentHash(markdown)
 	now := database.NowMS()

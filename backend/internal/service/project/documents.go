@@ -45,6 +45,24 @@ func (s Service) Draft(ctx context.Context, actor permission.Actor, projectID st
 	return store.Draft(ctx, actor.SubjectID)
 }
 
+func (s Service) DiscardDraft(ctx context.Context, actor permission.Actor, projectID string) error {
+	project, err := s.Project(ctx, actor, projectID)
+	if err != nil {
+		return err
+	}
+	// Draft is per-subject, so anyone who was allowed to save one can drop it;
+	// the same edit permission gates that.
+	if !s.canEditDocument(actor, project.MyAccessLevel) {
+		return permission.ErrForbidden
+	}
+	store, err := projectstore.Open(project.SQLitePath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.DeleteDraft(ctx, actor.SubjectID)
+}
+
 func (s Service) SaveDraft(ctx context.Context, actor permission.Actor, projectID string, input CommitInput) (projectstore.Draft, error) {
 	project, err := s.Project(ctx, actor, projectID)
 	if err != nil {

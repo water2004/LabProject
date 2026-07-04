@@ -110,10 +110,11 @@
         </el-upload>
       </div>
       <div v-if="files.length" class="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        <a
+        <button
           v-for="f in files" :key="f.id"
-          :href="f.download_url || `/v1/projects/${projectId}/files/${f.id}/download`"
-          class="card p-4 flex items-start gap-3 no-underline text-inherit hover:shadow-md hover:border-[var(--color-border-strong)] transition-all"
+          type="button"
+          class="card p-4 flex items-start gap-3 text-left hover:shadow-md hover:border-[var(--color-border-strong)] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+          @click="previewFileRecord = f"
         >
           <div class="shrink-0 w-10 h-10 rounded-md flex items-center justify-center text-lg"
                :style="{ background: fileIconBg(f.mime_type), color: fileIconColor(f.mime_type) }">
@@ -127,7 +128,7 @@
               {{ formatSize(f.size_bytes) }} · {{ relativeTime(f.created_at) }}
             </div>
           </div>
-        </a>
+        </button>
       </div>
       <div v-else class="card p-12 text-center">
         <div class="w-14 h-14 rounded-full mx-auto flex items-center justify-center mb-3"
@@ -204,6 +205,9 @@
         <el-button type="warning" :loading="rolling" @click="doRollback">确认回滚</el-button>
       </template>
     </el-dialog>
+
+    <!-- File preview -->
+    <FilePreview :file="previewFileRecord" :project-id="projectId" @close="previewFileRecord = null" />
   </AppShell>
 </template>
 
@@ -218,6 +222,7 @@ import {
 import AppShell from '@/components/AppShell.vue'
 import PageTabs from '@/components/layout/PageTabs.vue'
 import DiffPane from '@/components/project/DiffPane.vue'
+import FilePreview from '@/components/project/FilePreview.vue'
 import Avatar from '@/components/common/Avatar.vue'
 import { renderMarkdown } from '@/markdown'
 import {
@@ -251,6 +256,8 @@ const editorRef = ref<HTMLTextAreaElement | null>(null)
 const rollbackDialog = ref(false)
 const rollbackTarget = ref<Commit | null>(null)
 const rolling = ref(false)
+
+const previewFileRecord = ref<ProjectFile | null>(null)
 
 const selectedCommitId = ref<string | null>(null)
 const currentDiff = ref<any>(null)
@@ -339,14 +346,45 @@ function accessLabel(level?: string) {
   return map[level || ''] || (level || '')
 }
 
+// Insert text at (or replacing) the current textarea selection while keeping
+// the browser's native undo history intact. Direct v-model reassignment
+// wipes the undo stack — execCommand doesn't. Selection changes on the
+// textarea are needed so replaceTargetRange only replaces the intended span.
+function insertAtSelection(text: string, selStart?: number, selEnd?: number) {
+  const el = editorRef.value
+  if (!el) return
+  el.focus()
+  if (selStart !== undefined) {
+    el.selectionStart = selStart
+    el.selectionEnd = selEnd ?? selStart
+  }
+  const ok = document.execCommand('insertText', false, text)
+  if (!ok) {
+    // Fallback: legacy execCommand is deprecated but still supported in every
+    // major browser for textareas. If a future browser drops it we lose undo,
+    // but at least the edit still lands.
+    const start = el.selectionStart
+    const end = el.selectionEnd
+    markdown.value = markdown.value.substring(0, start) + text + markdown.value.substring(end)
+    requestAnimationFrame(() => {
+      el.focus()
+      el.selectionStart = el.selectionEnd = start + text.length
+    })
+  }
+  // v-model reacts to the input event dispatched by execCommand, so no manual
+  // markdown.value = ... is needed here.
+  queueSave()
+}
+
 function insertMarkdown(before: string, after: string) {
   const el = editorRef.value
   if (!el) return
   const start = el.selectionStart
   const end = el.selectionEnd
   const selected = markdown.value.substring(start, end)
-  markdown.value = markdown.value.substring(0, start) + before + selected + after + markdown.value.substring(end)
-  queueSave()
+  const combined = before + selected + after
+  insertAtSelection(combined, start, end)
+  // Position cursor around the original selection so continued typing feels right.
   requestAnimationFrame(() => {
     el.focus()
     el.selectionStart = start + before.length
@@ -433,9 +471,11 @@ async function uploadPastedImage(blob: File) {
   const ext = (blob.type.split('/')[1] || 'png').split('+')[0]
   const filename = `paste-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`
 
-  // Insert a placeholder immediately so cursor position is preserved.
-  const placeholder = `![上传中...](uploading)`
-  markdown.value = markdown.value.substring(0, start) + placeholder + markdown.value.substring(end)
+  // Use a unique placeholder token so we can find it later even if the user
+  // types elsewhere while uploading. Insert via execCommand to keep undo intact.
+  const token = `⟦paste-${Math.random().toString(36).slice(2, 10)}⟧`
+  const placeholder = `![上传中 ${token}](uploading)`
+  insertAtSelection(placeholder, start, end)
 
   uploadingPaste.value = true
   try {
@@ -445,19 +485,26 @@ async function uploadPastedImage(blob: File) {
     const link = record.download_url || `/v1/projects/${projectId.value}/files/${record.id}/download`
     const alt = record.original_name || filename
     const finalMd = `![${alt}](${link})`
-    markdown.value = markdown.value.replace(placeholder, finalMd)
-    // Move cursor after the inserted markdown
-    requestAnimationFrame(() => {
-      el.focus()
-      const pos = start + finalMd.length
-      el.selectionStart = el.selectionEnd = pos
-    })
+
+    // Locate the placeholder in the current buffer and replace it via
+    // execCommand so this counts as one undoable step too.
+    const idx = markdown.value.indexOf(placeholder)
+    if (idx >= 0) {
+      insertAtSelection(finalMd, idx, idx + placeholder.length)
+    } else {
+      // The user may have deleted the placeholder while uploading — fall back
+      // to appending at the current cursor.
+      insertAtSelection(finalMd)
+    }
     // Refresh files list so it shows up in the Files tab too.
     files.value = await listFiles(projectId.value)
     queueSave()
     ElMessage.success('图片已上传')
   } catch {
-    markdown.value = markdown.value.replace(placeholder, '')
+    const idx = markdown.value.indexOf(placeholder)
+    if (idx >= 0) {
+      insertAtSelection('', idx, idx + placeholder.length)
+    }
     ElMessage.error('图片上传失败')
   } finally {
     uploadingPaste.value = false

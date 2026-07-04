@@ -5,9 +5,12 @@ server:
   http_addr: ":8080"
   secure_cookies: false
   # Public origin for shareable links (e.g. pasted-image URLs in Markdown).
-  # Leave empty in dev — the backend then falls back to the request's own host.
-  # Example for production: "https://lab.example.com"
-  public_url: ""
+  # Set to the URL where users actually load the app in their browser.
+  # In local dev that's the Vite dev server (5173), not the backend port.
+  # In production set it to your public URL, e.g. "https://lab.example.com".
+  # If left empty the backend falls back to the request's Host header,
+  # which is wrong in dev because Vite proxies /v1 with changeOrigin: true.
+  public_url: "http://localhost:5173"
 
 database:
   url: "postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable"

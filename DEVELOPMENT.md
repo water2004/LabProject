@@ -50,7 +50,8 @@ npm run dev
 ```yaml
 server:
   http_addr: ":8080"
-  secure_cookies: false    # 开发环境不强制 HTTPS
+  secure_cookies: false                    # 开发环境不强制 HTTPS
+  public_url: "http://localhost:5173"      # 用户在浏览器里访问的地址（Vite 端口）
 
 database:
   url: "postgres://postgres:12345678@localhost:5432/labproject?sslmode=disable"

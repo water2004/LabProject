@@ -80,7 +80,7 @@
         </div>
       </div>
 
-      <div class="flex-1 overflow-auto p-4 max-h-[600px]" v-loading="diffLoading">
+      <div class="flex-1 overflow-auto max-h-[600px]" v-loading="diffLoading">
         <div v-if="!selectedCommit" class="text-center py-16 text-sm text-[var(--color-text-tertiary)]">
           选择左侧的一个版本查看变化
         </div>
@@ -90,73 +90,37 @@
         </div>
 
         <!-- Unified view -->
-        <div v-else-if="viewMode === 'unified'" class="font-mono text-[12.5px] leading-[1.6]">
-          <div v-for="(block, i) in diff.blocks" :key="i">
-            <template v-for="(line, li) in block.lines" :key="li">
-              <div v-if="block.op === 'equal'" class="grid grid-cols-[48px_1fr] px-2 items-start text-[var(--color-text-secondary)] whitespace-pre-wrap break-words">
-                <span class="text-right pr-3 text-[var(--color-text-tertiary)] select-none">{{ block.old_line_start + li }}</span>
-                <span> {{ line || ' ' }}</span>
-              </div>
-              <div v-else-if="block.op === 'delete'" class="grid grid-cols-[48px_1fr] px-2 items-start whitespace-pre-wrap break-words"
-                   style="background: var(--color-diff-del-bg); color: var(--color-diff-del-fg);">
-                <span class="text-right pr-3 opacity-60 select-none">{{ block.old_line_start + li }}</span>
-                <span>-{{ line || '' }}</span>
-              </div>
-              <div v-else-if="block.op === 'insert'" class="grid grid-cols-[48px_1fr] px-2 items-start whitespace-pre-wrap break-words"
-                   style="background: var(--color-diff-add-bg); color: var(--color-diff-add-fg);">
-                <span class="text-right pr-3 opacity-60 select-none">{{ block.new_line_start + li }}</span>
-                <span>+{{ line || '' }}</span>
-              </div>
-            </template>
-          </div>
+        <div v-else-if="viewMode === 'unified'" class="diff-grid diff-grid-unified">
+          <template v-for="(row, i) in unifiedRows" :key="'u'+i">
+            <div class="diff-cell diff-num" :class="cellBg(row.side, row.marker)">{{ row.lineNum ?? '' }}</div>
+            <div class="diff-cell diff-content" :class="cellBg(row.side, row.marker)">
+              <span class="diff-marker">{{ prefix(row.marker) }}</span>{{ row.text }}
+            </div>
+          </template>
         </div>
 
         <!-- Split view -->
-        <div v-else class="grid grid-cols-2 gap-3 font-mono text-[12.5px] leading-[1.6]">
-          <div class="min-w-0">
-            <div class="text-[11px] text-[var(--color-text-tertiary)] mb-1 uppercase tracking-wider">旧版本</div>
-            <div class="border border-[var(--color-border)] rounded-md overflow-hidden">
-              <template v-for="(block, i) in diff.blocks" :key="'o'+i">
-                <template v-if="block.op !== 'insert'">
-                  <div
-                    v-for="(line, li) in block.lines" :key="li"
-                    class="grid grid-cols-[36px_1fr] px-2 items-start whitespace-pre-wrap break-words"
-                    :class="block.op === 'delete' ? '' : 'text-[var(--color-text-secondary)]'"
-                    :style="block.op === 'delete' ? 'background: var(--color-diff-del-bg); color: var(--color-diff-del-fg);' : ''"
-                  >
-                    <span class="text-right pr-2 opacity-60 select-none">{{ block.old_line_start + li }}</span>
-                    <span>{{ line || ' ' }}</span>
-                  </div>
-                </template>
-                <div v-else v-for="li in block.lines.length" :key="li"
-                     class="grid grid-cols-[36px_1fr] px-2 opacity-30">
-                  <span></span><span>&nbsp;</span>
-                </div>
+        <div v-else class="diff-grid diff-grid-split">
+          <template v-for="(row, i) in splitRows" :key="'s'+i">
+            <!-- Left half -->
+            <div class="diff-cell diff-num diff-divider" :class="cellBg('left', row.leftMarker)">
+              {{ row.leftLine ?? '' }}
+            </div>
+            <div class="diff-cell diff-content diff-divider-strong" :class="cellBg('left', row.leftMarker)">
+              <template v-if="row.leftText !== null">
+                <span class="diff-marker">{{ prefix(row.leftMarker) }}</span>{{ row.leftText }}
               </template>
             </div>
-          </div>
-          <div class="min-w-0">
-            <div class="text-[11px] text-[var(--color-text-tertiary)] mb-1 uppercase tracking-wider">新版本</div>
-            <div class="border border-[var(--color-border)] rounded-md overflow-hidden">
-              <template v-for="(block, i) in diff.blocks" :key="'n'+i">
-                <template v-if="block.op !== 'delete'">
-                  <div
-                    v-for="(line, li) in block.lines" :key="li"
-                    class="grid grid-cols-[36px_1fr] px-2 items-start whitespace-pre-wrap break-words"
-                    :class="block.op === 'insert' ? '' : 'text-[var(--color-text-secondary)]'"
-                    :style="block.op === 'insert' ? 'background: var(--color-diff-add-bg); color: var(--color-diff-add-fg);' : ''"
-                  >
-                    <span class="text-right pr-2 opacity-60 select-none">{{ block.new_line_start + li }}</span>
-                    <span>{{ line || ' ' }}</span>
-                  </div>
-                </template>
-                <div v-else v-for="li in block.lines.length" :key="li"
-                     class="grid grid-cols-[36px_1fr] px-2 opacity-30">
-                  <span></span><span>&nbsp;</span>
-                </div>
+            <!-- Right half -->
+            <div class="diff-cell diff-num diff-divider" :class="cellBg('right', row.rightMarker)">
+              {{ row.rightLine ?? '' }}
+            </div>
+            <div class="diff-cell diff-content" :class="cellBg('right', row.rightMarker)">
+              <template v-if="row.rightText !== null">
+                <span class="diff-marker">{{ prefix(row.rightMarker) }}</span>{{ row.rightText }}
               </template>
             </div>
-          </div>
+          </template>
         </div>
       </div>
     </section>
@@ -164,7 +128,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { RefreshLeft } from '@element-plus/icons-vue'
 import type { Commit } from '@/api'
 
@@ -182,7 +146,26 @@ interface DiffResult {
   stats: DiffStats
 }
 
-defineProps<{
+type Marker = 'equal' | 'add' | 'del' | 'empty'
+type Side = 'left' | 'right'
+
+interface UnifiedRow {
+  side: Side          // used only for background palette
+  marker: Marker
+  lineNum: number | null
+  text: string
+}
+
+interface SplitRow {
+  leftLine: number | null
+  leftText: string | null
+  leftMarker: Marker
+  rightLine: number | null
+  rightText: string | null
+  rightMarker: Marker
+}
+
+const props = defineProps<{
   commits: Commit[]
   selectedId: string | null
   selectedCommit: Commit | null
@@ -197,6 +180,121 @@ const emit = defineEmits<{
 }>()
 
 const viewMode = ref<'unified' | 'split'>('unified')
+
+// Flatten diff blocks into an ordered list of rows for the unified view.
+const unifiedRows = computed<UnifiedRow[]>(() => {
+  const rows: UnifiedRow[] = []
+  if (!props.diff) return rows
+  for (const block of props.diff.blocks) {
+    block.lines.forEach((line, li) => {
+      if (block.op === 'equal') {
+        rows.push({ side: 'left', marker: 'equal', lineNum: block.old_line_start + li, text: line })
+      } else if (block.op === 'delete') {
+        rows.push({ side: 'left', marker: 'del', lineNum: block.old_line_start + li, text: line })
+      } else if (block.op === 'insert') {
+        rows.push({ side: 'right', marker: 'add', lineNum: block.new_line_start + li, text: line })
+      }
+    })
+  }
+  return rows
+})
+
+// Flatten diff blocks into paired rows so each row is one grid row with both
+// halves aligned. Adjacent delete + insert blocks get paired line-by-line
+// (visual "modification"); leftovers pad the shorter side with empty cells.
+const splitRows = computed<SplitRow[]>(() => {
+  const rows: SplitRow[] = []
+  if (!props.diff) return rows
+  const blocks = props.diff.blocks
+  let i = 0
+  while (i < blocks.length) {
+    const b = blocks[i]
+    if (b.op === 'equal') {
+      b.lines.forEach((line, li) => rows.push({
+        leftLine: b.old_line_start + li,
+        leftText: line,
+        leftMarker: 'equal',
+        rightLine: b.new_line_start + li,
+        rightText: line,
+        rightMarker: 'equal',
+      }))
+      i++
+    } else if (b.op === 'delete') {
+      const next = blocks[i + 1]
+      if (next && next.op === 'insert') {
+        // Pair line-by-line for the shared length, then pad the leftover.
+        const pairs = Math.min(b.lines.length, next.lines.length)
+        for (let j = 0; j < pairs; j++) {
+          rows.push({
+            leftLine: b.old_line_start + j,
+            leftText: b.lines[j],
+            leftMarker: 'del',
+            rightLine: next.new_line_start + j,
+            rightText: next.lines[j],
+            rightMarker: 'add',
+          })
+        }
+        for (let j = pairs; j < b.lines.length; j++) {
+          rows.push({
+            leftLine: b.old_line_start + j,
+            leftText: b.lines[j],
+            leftMarker: 'del',
+            rightLine: null,
+            rightText: null,
+            rightMarker: 'empty',
+          })
+        }
+        for (let j = pairs; j < next.lines.length; j++) {
+          rows.push({
+            leftLine: null,
+            leftText: null,
+            leftMarker: 'empty',
+            rightLine: next.new_line_start + j,
+            rightText: next.lines[j],
+            rightMarker: 'add',
+          })
+        }
+        i += 2
+      } else {
+        b.lines.forEach((line, li) => rows.push({
+          leftLine: b.old_line_start + li,
+          leftText: line,
+          leftMarker: 'del',
+          rightLine: null,
+          rightText: null,
+          rightMarker: 'empty',
+        }))
+        i++
+      }
+    } else if (b.op === 'insert') {
+      b.lines.forEach((line, li) => rows.push({
+        leftLine: null,
+        leftText: null,
+        leftMarker: 'empty',
+        rightLine: b.new_line_start + li,
+        rightText: b.lines[li],
+        rightMarker: 'add',
+      }))
+      i++
+    } else {
+      i++
+    }
+  }
+  return rows
+})
+
+function cellBg(_side: Side, marker: Marker) {
+  if (marker === 'add') return 'diff-add'
+  if (marker === 'del') return 'diff-del'
+  if (marker === 'empty') return 'diff-empty'
+  return ''
+}
+
+function prefix(marker: Marker) {
+  if (marker === 'add') return '+ '
+  if (marker === 'del') return '- '
+  return '  '
+}
 
 function relativeTime(ms: number) {
   if (!ms) return ''
@@ -217,3 +315,72 @@ function formatTime(ms: number) {
   return new Date(ms).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 </script>
+
+<style scoped>
+.diff-grid {
+  display: grid;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  align-items: stretch;
+}
+.diff-grid-unified {
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+.diff-grid-split {
+  grid-template-columns: 40px minmax(0, 1fr) 40px minmax(0, 1fr);
+}
+
+.diff-cell {
+  padding: 0 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere; /* break long unbroken tokens like URLs */
+  min-width: 0;
+}
+.diff-num {
+  color: var(--color-text-tertiary);
+  text-align: right;
+  padding-right: 10px;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.diff-content {
+  color: var(--color-text);
+}
+.diff-marker {
+  display: inline-block;
+  width: 1em;
+  color: currentColor;
+  opacity: 0.7;
+  user-select: none;
+}
+
+.diff-add {
+  background: var(--color-diff-add-bg);
+  color: var(--color-diff-add-fg);
+}
+.diff-del {
+  background: var(--color-diff-del-bg);
+  color: var(--color-diff-del-fg);
+}
+.diff-empty {
+  background: repeating-linear-gradient(
+    45deg,
+    transparent,
+    transparent 6px,
+    color-mix(in oklab, var(--color-text-tertiary) 8%, transparent) 6px,
+    color-mix(in oklab, var(--color-text-tertiary) 8%, transparent) 7px
+  );
+}
+
+/* Vertical dividers between the two halves in split view */
+.diff-grid-split .diff-divider-strong {
+  border-right: 2px solid var(--color-border);
+}
+.diff-grid-split .diff-divider {
+  border-right: 1px solid var(--color-border);
+}
+.diff-grid-split .diff-cell:nth-child(4n) {
+  border-right: none;
+}
+</style>

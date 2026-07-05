@@ -6,7 +6,95 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"labproject/backend/internal/config"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 )
+
+func TestRedisStoreAccessTokensAndAuthCacheLifecycle(t *testing.T) {
+	ctx := context.Background()
+	server := miniredis.RunT(t)
+	opened, err := Open(ctx, config.Config{RedisAddr: server.Addr(), RedisKeyPrefix: "open-test"})
+	if err != nil {
+		t.Fatalf("open redis store: %v", err)
+	}
+	if err := opened.Close(); err != nil {
+		t.Fatalf("close opened redis store: %v", err)
+	}
+
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	store := New(client, "test")
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Fatalf("close redis store: %v", err)
+		}
+	})
+
+	first := AccessToken{TokenHash: "redis-access-one", UserID: "usr_redis", ExpiresAt: 2000, CreatedAt: 1000}
+	second := AccessToken{TokenHash: "redis-access-two", UserID: "usr_redis", ExpiresAt: 3000, CreatedAt: 1000}
+	if err := store.SetAccessToken(ctx, first, time.Minute); err != nil {
+		t.Fatalf("set first redis access token: %v", err)
+	}
+	if err := store.SetAccessToken(ctx, second, time.Minute); err != nil {
+		t.Fatalf("set second redis access token: %v", err)
+	}
+	got, err := store.GetAccessToken(ctx, first.TokenHash)
+	if err != nil {
+		t.Fatalf("get first redis access token: %v", err)
+	}
+	if got != first {
+		t.Fatalf("redis access token mismatch: got %#v want %#v", got, first)
+	}
+	if err := store.DeleteAccessTokensByUserExcept(ctx, first.UserID, second.TokenHash); err != nil {
+		t.Fatalf("delete redis access tokens except second: %v", err)
+	}
+	if _, err := store.GetAccessToken(ctx, first.TokenHash); !errors.Is(err, ErrCacheMiss) {
+		t.Fatalf("deleted redis access token error=%v, want ErrCacheMiss", err)
+	}
+	if got, err := store.GetAccessToken(ctx, second.TokenHash); err != nil || got != second {
+		t.Fatalf("kept redis access token got=%#v err=%v", got, err)
+	}
+	if err := store.DeleteAccessToken(ctx, second.TokenHash); err != nil {
+		t.Fatalf("delete one redis access token: %v", err)
+	}
+	if _, err := store.GetAccessToken(ctx, second.TokenHash); !errors.Is(err, ErrCacheMiss) {
+		t.Fatalf("single deleted redis access token error=%v, want ErrCacheMiss", err)
+	}
+	if err := store.SetAccessToken(ctx, first, time.Minute); err != nil {
+		t.Fatalf("set redis access token again: %v", err)
+	}
+	if err := store.DeleteAccessTokensByUser(ctx, first.UserID); err != nil {
+		t.Fatalf("delete redis access tokens by user: %v", err)
+	}
+	if _, err := store.GetAccessToken(ctx, first.TokenHash); !errors.Is(err, ErrCacheMiss) {
+		t.Fatalf("deleted all redis access token error=%v, want ErrCacheMiss", err)
+	}
+
+	user := AuthUser{
+		ID:          "usr_redis",
+		Status:      "active",
+		Roles:       []string{"admin"},
+		Permissions: []string{"project.read.any"},
+	}
+	if err := store.SetAuthUser(ctx, user, time.Minute); err != nil {
+		t.Fatalf("set redis auth user: %v", err)
+	}
+	gotUser, err := store.GetAuthUser(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get redis auth user: %v", err)
+	}
+	if gotUser.ID != user.ID || gotUser.Roles[0] != "admin" || gotUser.Permissions[0] != "project.read.any" {
+		t.Fatalf("redis auth user mismatch: %#v", gotUser)
+	}
+	if err := store.InvalidateAuthUser(ctx, user.ID); err != nil {
+		t.Fatalf("invalidate redis auth user: %v", err)
+	}
+	if _, err := store.GetAuthUser(ctx, user.ID); !errors.Is(err, ErrCacheMiss) {
+		t.Fatalf("invalidated redis auth user error=%v, want ErrCacheMiss", err)
+	}
+}
 
 func TestMemoryStoreAccessTokensAndAuthCacheLifecycle(t *testing.T) {
 	ctx := context.Background()

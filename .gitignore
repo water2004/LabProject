@@ -8,7 +8,10 @@ dist/
 # Go build/test artifacts
 *.exe
 *.test
+coverage
 coverage.out
+coverprofile
+coverall
 
 # Local environment
 .env

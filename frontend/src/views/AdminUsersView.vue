@@ -29,7 +29,7 @@
     <!-- User list -->
     <div v-loading="loading" class="space-y-2 min-h-[300px]">
       <div v-for="user in filteredUsers" :key="user.id" class="card p-4 flex items-center gap-4">
-        <Avatar :name="user.display_name" :seed="user.id" :size="40" />
+        <Avatar :name="user.display_name" :seed="user.id" :src="user.avatar_url" :size="40" />
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-sm font-medium text-[var(--color-text)]">{{ user.display_name }}</span>

@@ -22,8 +22,14 @@ type User struct {
 	Status      string   `json:"status"`
 	Roles       []string `json:"roles"`
 	Permissions []string `json:"permissions"`
-	CreatedAt   int64    `json:"created_at"`
-	UpdatedAt   int64    `json:"updated_at"`
+	// AvatarPath is the storage-relative path to the custom avatar, or "" if
+	// none. Not serialized — the HTTP layer turns it into AvatarURL instead.
+	AvatarPath string `json:"-"`
+	// AvatarURL is a ready-to-use, cache-busting URL populated at the HTTP
+	// layer. Empty when the user has no custom avatar.
+	AvatarURL string `json:"avatar_url"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
 }
 
 func Open(ctx context.Context, databaseURL string) (*DB, error) {
@@ -73,11 +79,11 @@ func (db *DB) AuthenticateUser(ctx context.Context, email, password string) (*Us
 func (db *DB) UserByID(ctx context.Context, userID string) (*User, error) {
 	var user User
 	err := db.pool.QueryRow(ctx, `
-		SELECT u.id,u.email,u.display_name,ps.status,u.created_at,u.updated_at
+		SELECT u.id,u.email,u.display_name,ps.status,u.avatar_path,u.created_at,u.updated_at
 		FROM users u
 		JOIN permission_subjects ps ON ps.user_id=u.id
 		WHERE u.id=$1
-	`, userID).Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status, &user.CreatedAt, &user.UpdatedAt)
+	`, userID).Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status, &user.AvatarPath, &user.CreatedAt, &user.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

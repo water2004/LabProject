@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"labproject/backend/internal/util"
@@ -82,6 +83,8 @@ type UserSummary struct {
 	ID          string `json:"id"`
 	Email       string `json:"email"`
 	DisplayName string `json:"display_name"`
+	AvatarPath  string `json:"-"`
+	AvatarURL   string `json:"avatar_url"`
 }
 
 // SearchUsers finds active users whose display name or email prefix-matches
@@ -102,7 +105,7 @@ func (db *DB) SearchUsers(ctx context.Context, query string, limit int) ([]UserS
 	esc := likeEscape(q)
 	pattern := esc + "%"
 	rows, err := db.pool.Query(ctx, `
-		SELECT u.id, u.email, u.display_name
+		SELECT u.id, u.email, u.display_name, u.avatar_path
 		FROM users u
 		JOIN permission_subjects ps ON ps.user_id = u.id
 		WHERE ps.status = 'active'
@@ -118,7 +121,7 @@ func (db *DB) SearchUsers(ctx context.Context, query string, limit int) ([]UserS
 	out := make([]UserSummary, 0, limit)
 	for rows.Next() {
 		var u UserSummary
-		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.AvatarPath); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -144,7 +147,7 @@ func (db *DB) ListUsers(ctx context.Context, limit int, cursor *UserCursor) ([]U
 	)
 	if cursor != nil {
 		rows, err = db.pool.Query(ctx, `
-			SELECT u.id,u.email,u.display_name,ps.status,u.created_at,u.updated_at
+			SELECT u.id,u.email,u.display_name,ps.status,u.avatar_path,u.created_at,u.updated_at
 			FROM users u
 			JOIN permission_subjects ps ON ps.user_id=u.id
 			WHERE (u.created_at,u.id) < ($2,$3)
@@ -153,7 +156,7 @@ func (db *DB) ListUsers(ctx context.Context, limit int, cursor *UserCursor) ([]U
 		`, limit, cursor.CreatedAt, cursor.ID)
 	} else {
 		rows, err = db.pool.Query(ctx, `
-			SELECT u.id,u.email,u.display_name,ps.status,u.created_at,u.updated_at
+			SELECT u.id,u.email,u.display_name,ps.status,u.avatar_path,u.created_at,u.updated_at
 			FROM users u
 			JOIN permission_subjects ps ON ps.user_id=u.id
 			ORDER BY u.created_at DESC, u.id DESC
@@ -168,7 +171,7 @@ func (db *DB) ListUsers(ctx context.Context, limit int, cursor *UserCursor) ([]U
 	users := make([]User, 0, limit)
 	for rows.Next() {
 		var user User
-		if err := rows.Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status, &user.CreatedAt, &user.UpdatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.Email, &user.DisplayName, &user.Status, &user.AvatarPath, &user.CreatedAt, &user.UpdatedAt); err != nil {
 			return nil, err
 		}
 		roles, err := db.RolesForUser(ctx, user.ID)
@@ -180,6 +183,37 @@ func (db *DB) ListUsers(ctx context.Context, limit int, cursor *UserCursor) ([]U
 		users = append(users, user)
 	}
 	return users, rows.Err()
+}
+
+// SetAvatarPath records the new avatar path and returns the path that was
+// previously set (so callers can delete the old file off disk). Returns
+// ErrUserNotFound if no such user exists.
+func (db *DB) SetAvatarPath(ctx context.Context, userID, avatarPath string) (oldPath string, err error) {
+	// The `old` CTE snapshots the current avatar_path before the UPDATE runs,
+	// so RETURNING gives us the pre-update value to clean up on disk.
+	err = db.pool.QueryRow(ctx, `
+		WITH old AS (SELECT id, avatar_path FROM users WHERE id=$1)
+		UPDATE users
+		SET avatar_path=$2, updated_at=$3
+		FROM old
+		WHERE users.id=old.id
+		RETURNING old.avatar_path
+	`, userID, avatarPath, NowMS()).Scan(&oldPath)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrUserNotFound
+	}
+	return oldPath, err
+}
+
+// AvatarPathForUser returns the stored avatar path for a user, or "" if none
+// (or the user doesn't exist). Used by the serving endpoint.
+func (db *DB) AvatarPathForUser(ctx context.Context, userID string) (string, error) {
+	var path string
+	err := db.pool.QueryRow(ctx, `SELECT avatar_path FROM users WHERE id=$1`, userID).Scan(&path)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return path, err
 }
 
 func createUserTx(ctx context.Context, tx pgx.Tx, input CreateUserInput) (string, error) {

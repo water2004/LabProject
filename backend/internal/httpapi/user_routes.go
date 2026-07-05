@@ -82,6 +82,9 @@ func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor 
 	if users == nil {
 		users = []database.User{}
 	}
+	for i := range users {
+		users[i].AvatarURL = r.avatarURL(req, users[i].ID, users[i].AvatarPath)
+	}
 	nextCursor := ""
 	if len(users) > limit {
 		last := users[limit-1]
@@ -96,6 +99,72 @@ func (r *Router) listAdminUsers(w http.ResponseWriter, req *http.Request, actor 
 	util.JSON(w, http.StatusOK, util.PageJSON(users, nextCursor, limit))
 }
 
+func (r *Router) uploadMyAvatar(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	if err := actor.Require("account.update.self"); err != nil {
+		util.Error(w, err)
+		return
+	}
+	// Cap the request body up front so a hostile client can't stream an
+	// enormous payload before the service's own size check runs.
+	req.Body = http.MaxBytesReader(w, req.Body, (5<<20)+1024)
+	if err := req.ParseMultipartForm(5 << 20); err != nil {
+		util.Error(w, util.HTTPError{Status: http.StatusBadRequest, Detail: "invalid multipart form"})
+		return
+	}
+	file, _, err := req.FormFile("file")
+	if err != nil {
+		util.Error(w, util.HTTPError{Status: http.StatusBadRequest, Detail: "file required"})
+		return
+	}
+	defer file.Close()
+	if _, err := r.users.SetAvatar(req.Context(), actor.UserID, file); err != nil {
+		util.Error(w, err)
+		return
+	}
+	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.avatar.update", actor.UserID, "")
+	// Return the refreshed user so the SPA can update its cached copy (and the
+	// freshly-versioned avatar_url) without a second round-trip.
+	user, err := r.db.UserByID(req.Context(), actor.UserID)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	if user != nil {
+		user.AvatarURL = r.avatarURL(req, user.ID, user.AvatarPath)
+	}
+	util.JSON(w, http.StatusOK, user)
+}
+
+func (r *Router) deleteMyAvatar(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	if err := actor.Require("account.update.self"); err != nil {
+		util.Error(w, err)
+		return
+	}
+	if err := r.users.DeleteAvatar(req.Context(), actor.UserID); err != nil {
+		util.Error(w, err)
+		return
+	}
+	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.avatar.delete", actor.UserID, "")
+	util.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (r *Router) serveAvatar(w http.ResponseWriter, req *http.Request, _ permission.Actor) {
+	userID := req.PathValue("user_id")
+	absPath, err := r.users.AvatarFile(req.Context(), userID)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	if absPath == "" {
+		util.Error(w, util.HTTPError{Status: http.StatusNotFound, Detail: "no avatar"})
+		return
+	}
+	// The URL carries a per-upload version token, so a given URL always maps
+	// to immutable bytes — safe to cache aggressively.
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, req, absPath)
+}
+
 func (r *Router) searchUsers(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	query := req.URL.Query().Get("q")
 	results, err := r.users.Search(req.Context(), actor, query)
@@ -105,6 +174,9 @@ func (r *Router) searchUsers(w http.ResponseWriter, req *http.Request, actor per
 	}
 	if results == nil {
 		results = []database.UserSummary{}
+	}
+	for i := range results {
+		results[i].AvatarURL = r.avatarURL(req, results[i].ID, results[i].AvatarPath)
 	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": results})
 }
@@ -119,6 +191,7 @@ func (r *Router) me(w http.ResponseWriter, req *http.Request, actor permission.A
 		util.Error(w, util.HTTPError{Status: http.StatusUnauthorized, Detail: "invalid session"})
 		return
 	}
+	user.AvatarURL = r.avatarURL(req, user.ID, user.AvatarPath)
 	util.JSON(w, http.StatusOK, user)
 }
 
@@ -139,6 +212,9 @@ func (r *Router) updateMe(w http.ResponseWriter, req *http.Request, actor permis
 	if err != nil {
 		util.Error(w, userHTTPError(err))
 		return
+	}
+	if user != nil {
+		user.AvatarURL = r.avatarURL(req, user.ID, user.AvatarPath)
 	}
 	_ = r.db.AddAudit(req.Context(), "", actor.SubjectID, actor.UserID, "user.update_self", actor.UserID, "")
 	util.JSON(w, http.StatusOK, user)

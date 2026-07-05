@@ -21,6 +21,19 @@ export async function changeMyPassword(input: {
   return api.post('/users/me/password', input)
 }
 
+// Upload a new avatar image; returns the refreshed current user (with a
+// freshly cache-busted avatar_url).
+export async function uploadMyAvatar(file: File | Blob, filename?: string): Promise<User> {
+  const form = new FormData()
+  form.append('file', file, filename)
+  const res = await api.post<User>('/users/me/avatar', form)
+  return res.data
+}
+
+export async function deleteMyAvatar() {
+  return api.delete('/users/me/avatar')
+}
+
 export async function listUsers(params?: PageParams): Promise<Page<User>> {
   const query: Record<string, string | number> = {}
   if (params?.limit) query.limit = params.limit

@@ -9,8 +9,9 @@ import (
 )
 
 type Service struct {
-	DB   *database.DB
-	Auth authsvc.Service
+	DB         *database.DB
+	Auth       authsvc.Service
+	StorageDir string
 }
 
 func (s Service) UpdateOwnAccount(ctx context.Context, userID string, email, displayName *string) (*database.User, error) {

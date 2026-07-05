@@ -33,7 +33,7 @@
                 : 'hover:bg-[var(--color-surface-hover)]'"
               @click="selectedOwner = group.owner"
             >
-              <Avatar :name="group.owner" :seed="group.owner" :size="32" />
+              <Avatar :name="group.owner" :seed="group.ownerUserId" :src="group.ownerAvatarUrl" :size="32" />
               <div class="flex-1 min-w-0">
                 <div class="text-sm font-medium text-[var(--color-text)] truncate">{{ group.owner }}</div>
                 <div class="text-xs text-[var(--color-text-tertiary)] mt-0.5">
@@ -111,7 +111,12 @@ const groups = computed(() => {
     const key = p.owner_display_name || p.owner_user_id
     map.set(key, [...(map.get(key) || []), p])
   }
-  return Array.from(map.entries()).map(([owner, items]) => ({ owner, projects: items }))
+  return Array.from(map.entries()).map(([owner, items]) => ({
+    owner,
+    projects: items,
+    ownerUserId: items[0]?.owner_user_id ?? owner,
+    ownerAvatarUrl: items[0]?.owner_avatar_url,
+  }))
 })
 
 const selectedProjects = computed(() => {

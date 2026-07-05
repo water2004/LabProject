@@ -3,6 +3,8 @@ package httpapi
 import (
 	"log"
 	"net/http"
+	"net/url"
+	"path"
 
 	"labproject/backend/internal/config"
 	"labproject/backend/internal/database"
@@ -53,8 +55,9 @@ func NewRouterWithRedis(cfg config.Config, db *database.DB, redis redisstore.Sto
 		redis:       redis,
 		authService: authService,
 		users: usersvc.Service{
-			DB:   db,
-			Auth: authService,
+			DB:         db,
+			Auth:       authService,
+			StorageDir: cfg.StorageDir,
 		},
 		projects: projectsvc.Service{
 			DB:          db,
@@ -119,6 +122,18 @@ func (r *Router) baseURL(req *http.Request) string {
 // fileDownloadURL builds a full URL to a project file for embedding in Markdown.
 func (r *Router) fileDownloadURL(req *http.Request, projectID, fileID string) string {
 	return r.baseURL(req) + "/v1/projects/" + projectID + "/files/" + fileID + "/download"
+}
+
+// avatarURL builds a cache-busting URL to a user's avatar, or "" when the user
+// has no custom avatar. The version query is derived from the stored path's
+// final segment (which contains a fresh ID per upload), so the URL changes on
+// every change and browsers/CDNs refetch instead of serving a stale image.
+func (r *Router) avatarURL(req *http.Request, userID, avatarPath string) string {
+	if avatarPath == "" {
+		return ""
+	}
+	version := path.Base(avatarPath)
+	return r.baseURL(req) + "/v1/users/" + userID + "/avatar?v=" + url.QueryEscape(version)
 }
 
 func (r *Router) withCORS(next http.Handler) http.Handler {

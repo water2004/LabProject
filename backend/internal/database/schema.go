@@ -17,6 +17,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 		`UPDATE users SET email_normalized=lower(btrim(email)) WHERE email_normalized IS NULL OR email_normalized=''`,
 		`ALTER TABLE users ALTER COLUMN email_normalized SET NOT NULL`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_normalized ON users(email_normalized)`,
+		// avatar_path holds a storage-relative path like "avatars/usr_x/fil_y.png".
+		// Empty string means the user has no custom avatar (fall back to initials).
+		// The final path segment is content-versioned so the served URL changes
+		// on every upload, side-stepping browser image caching.
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_path TEXT NOT NULL DEFAULT ''`,
 		`CREATE TABLE IF NOT EXISTS permission_subjects (
 			id TEXT PRIMARY KEY,
 			user_id TEXT UNIQUE REFERENCES users(id) ON DELETE CASCADE,

@@ -147,13 +147,13 @@ func (db *DB) UpdateProjectHead(ctx context.Context, projectID, headCommitID str
 func (db *DB) ProjectByID(ctx context.Context, projectID string) (*Project, error) {
 	var p Project
 	err := db.pool.QueryRow(ctx, `
-		SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
+		SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,u.avatar_path,p.status,
 		       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
 		       p.created_at,p.updated_at
 		FROM projects p
 		JOIN users u ON u.id=p.owner_user_id
 		WHERE p.id=$1
-	`, projectID).Scan(&p.ID, &p.Name, &p.Description, &p.OwnerUserID, &p.OwnerSubjectID, &p.OwnerDisplayName,
+	`, projectID).Scan(&p.ID, &p.Name, &p.Description, &p.OwnerUserID, &p.OwnerSubjectID, &p.OwnerDisplayName, &p.OwnerAvatarPath,
 		&p.Status, &p.StorageKey, &p.SQLitePath, &p.HeadCommitID, &p.HeadCommitNo, &p.FileCount,
 		&p.MemberCount, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -210,7 +210,8 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 				SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
 				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
 				       p.created_at,p.updated_at,
-				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level
+				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level,
+				       u.avatar_path
 				FROM projects p
 				JOIN users u ON u.id=p.owner_user_id
 				WHERE (p.updated_at,p.id) < ($3,$4)
@@ -222,7 +223,8 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 				SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
 				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
 				       p.created_at,p.updated_at,
-				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level
+				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level,
+				       u.avatar_path
 				FROM projects p
 				JOIN users u ON u.id=p.owner_user_id
 				ORDER BY p.updated_at DESC, p.id DESC
@@ -238,7 +240,8 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 				       CASE
 				         WHEN p.owner_user_id=$1 THEN 'owner'
 				         ELSE pm.access_level
-				       END AS access_level
+				       END AS access_level,
+				       u.avatar_path
 				FROM projects p
 				JOIN users u ON u.id=p.owner_user_id
 				LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.subject_id=$2 AND pm.status='active'
@@ -255,7 +258,8 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 				       CASE
 				         WHEN p.owner_user_id=$1 THEN 'owner'
 				         ELSE pm.access_level
-				       END AS access_level
+				       END AS access_level,
+				       u.avatar_path
 				FROM projects p
 				JOIN users u ON u.id=p.owner_user_id
 				LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.subject_id=$2 AND pm.status='active'
@@ -274,7 +278,7 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 		var p Project
 		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.OwnerUserID, &p.OwnerSubjectID, &p.OwnerDisplayName,
 			&p.Status, &p.StorageKey, &p.SQLitePath, &p.HeadCommitID, &p.HeadCommitNo, &p.FileCount,
-			&p.MemberCount, &p.CreatedAt, &p.UpdatedAt, &p.MyAccessLevel); err != nil {
+			&p.MemberCount, &p.CreatedAt, &p.UpdatedAt, &p.MyAccessLevel, &p.OwnerAvatarPath); err != nil {
 			return nil, err
 		}
 		projects = append(projects, p)

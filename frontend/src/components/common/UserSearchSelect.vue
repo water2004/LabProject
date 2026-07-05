@@ -15,7 +15,7 @@
     </template>
     <template #default="{ item }">
       <div class="flex items-center gap-3 py-1 min-w-0">
-        <Avatar :name="item.display_name" :seed="item.id" :size="32" />
+        <Avatar :name="item.display_name" :seed="item.id" :src="item.avatar_url" :size="32" />
         <div class="flex-1 min-w-0">
           <div class="text-sm text-[var(--color-text)] truncate">{{ item.display_name }}</div>
           <div class="text-xs text-[var(--color-text-tertiary)] truncate">{{ item.email }}</div>

@@ -24,7 +24,7 @@ func (db *DB) MemberForSubject(ctx context.Context, projectID, subjectID string)
 
 func (db *DB) ListMembers(ctx context.Context, projectID string) ([]ProjectMember, error) {
 	rows, err := db.pool.Query(ctx, `
-		SELECT pm.project_id,pm.subject_id,COALESCE(pm.user_id,''),COALESCE(u.display_name,''),pm.access_level,pm.status,
+		SELECT pm.project_id,pm.subject_id,COALESCE(pm.user_id,''),COALESCE(u.display_name,''),COALESCE(u.avatar_path,''),pm.access_level,pm.status,
 		       COALESCE(pm.granted_by_subject_id,''),COALESCE(grantor.display_name,''),pm.created_at,pm.updated_at
 		FROM project_members pm
 		LEFT JOIN users u ON u.id=pm.user_id
@@ -40,7 +40,7 @@ func (db *DB) ListMembers(ctx context.Context, projectID string) ([]ProjectMembe
 	var members []ProjectMember
 	for rows.Next() {
 		var m ProjectMember
-		if err := rows.Scan(&m.ProjectID, &m.SubjectID, &m.UserID, &m.DisplayName, &m.AccessLevel, &m.Status,
+		if err := rows.Scan(&m.ProjectID, &m.SubjectID, &m.UserID, &m.DisplayName, &m.AvatarPath, &m.AccessLevel, &m.Status,
 			&m.GrantedBySubjectID, &m.GrantedByDisplayName, &m.CreatedAt, &m.UpdatedAt); err != nil {
 			return nil, err
 		}

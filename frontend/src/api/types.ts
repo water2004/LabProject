@@ -5,6 +5,7 @@ export interface User {
   status: string
   roles: string[]
   permissions: string[]
+  avatar_url?: string
   created_at?: number
   updated_at?: number
 }
@@ -16,6 +17,7 @@ export interface Project {
   owner_user_id: string
   owner_subject_id: string
   owner_display_name: string
+  owner_avatar_url?: string
   status: string
   my_access_level: string
   head_commit_id: string
@@ -59,6 +61,7 @@ export interface ProjectMember {
   subject_id: string
   user_id: string
   display_name: string
+  avatar_url?: string
   access_level: 'viewer' | 'editor'
   created_at: number
 }
@@ -67,6 +70,7 @@ export interface UserSummary {
   id: string
   email: string
   display_name: string
+  avatar_url?: string
 }
 
 export interface PageParams {

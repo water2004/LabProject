@@ -45,6 +45,9 @@ func (r *Router) listProjects(w http.ResponseWriter, req *http.Request, actor pe
 		nextCursor = encoded
 		projects = projects[:limit]
 	}
+	for i := range projects {
+		projects[i].OwnerAvatarURL = r.avatarURL(req, projects[i].OwnerUserID, projects[i].OwnerAvatarPath)
+	}
 	util.JSON(w, http.StatusOK, util.PageJSON(projects, nextCursor, limit))
 }
 
@@ -59,6 +62,7 @@ func (r *Router) createProject(w http.ResponseWriter, req *http.Request, actor p
 		util.Error(w, err)
 		return
 	}
+	project.OwnerAvatarURL = r.avatarURL(req, project.OwnerUserID, project.OwnerAvatarPath)
 	util.JSON(w, http.StatusCreated, project)
 }
 
@@ -100,6 +104,7 @@ func (r *Router) projectDetail(w http.ResponseWriter, req *http.Request, actor p
 		util.Error(w, err)
 		return
 	}
+	project.OwnerAvatarURL = r.avatarURL(req, project.OwnerUserID, project.OwnerAvatarPath)
 	util.JSON(w, http.StatusOK, project)
 }
 
@@ -313,6 +318,9 @@ func (r *Router) listMembers(w http.ResponseWriter, req *http.Request, actor per
 	}
 	if members == nil {
 		members = []database.ProjectMember{}
+	}
+	for i := range members {
+		members[i].AvatarURL = r.avatarURL(req, members[i].UserID, members[i].AvatarPath)
 	}
 	util.JSON(w, http.StatusOK, map[string]any{"items": members})
 }

@@ -308,7 +308,7 @@
            to them and their role is obvious in the list. -->
       <div v-if="project" class="space-y-2">
         <div class="card p-4 flex items-center gap-3">
-          <Avatar :name="project.owner_display_name" :seed="project.owner_subject_id || project.owner_user_id" :size="36" />
+          <Avatar :name="project.owner_display_name" :seed="project.owner_subject_id || project.owner_user_id" :src="project.owner_avatar_url" :size="36" />
           <div class="flex-1 min-w-0">
             <div class="text-sm font-medium text-[var(--color-text)] truncate">
               {{ project.owner_display_name }}
@@ -328,7 +328,7 @@
         </div>
         <div v-for="m in members" :key="m.subject_id"
              class="card p-4 flex items-center gap-3">
-          <Avatar :name="m.display_name" :seed="m.subject_id" :size="36" />
+          <Avatar :name="m.display_name" :seed="m.subject_id" :src="m.avatar_url" :size="36" />
           <div class="flex-1 min-w-0">
             <div class="text-sm font-medium text-[var(--color-text)] truncate">
               {{ m.display_name }}

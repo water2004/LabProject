@@ -7,6 +7,8 @@ type Project struct {
 	OwnerUserID      string `json:"owner_user_id"`
 	OwnerSubjectID   string `json:"owner_subject_id"`
 	OwnerDisplayName string `json:"owner_display_name"`
+	OwnerAvatarPath  string `json:"-"`
+	OwnerAvatarURL   string `json:"owner_avatar_url"`
 	Status           string `json:"status"`
 	StorageKey       string `json:"-"`
 	SQLitePath       string `json:"-"`
@@ -24,6 +26,8 @@ type ProjectMember struct {
 	SubjectID            string `json:"subject_id"`
 	UserID               string `json:"user_id"`
 	DisplayName          string `json:"display_name"`
+	AvatarPath           string `json:"-"`
+	AvatarURL            string `json:"avatar_url"`
 	AccessLevel          string `json:"access_level"`
 	Status               string `json:"status"`
 	GrantedBySubjectID   string `json:"granted_by_subject_id"`

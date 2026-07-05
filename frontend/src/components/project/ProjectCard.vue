@@ -16,7 +16,7 @@
           <span class="text-xs text-[var(--color-text-secondary)]">{{ accessLabel }}</span>
         </div>
       </div>
-      <Avatar :name="project.owner_display_name" :seed="project.owner_user_id" :size="28" />
+      <Avatar :name="project.owner_display_name" :seed="project.owner_user_id" :src="project.owner_avatar_url" :size="28" />
     </div>
 
     <!-- Description -->

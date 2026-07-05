@@ -252,6 +252,103 @@ func TestHTTPRouteValidationAndErrorBranches(t *testing.T) {
 	expectRawStatusT(t, leaderClient, http.MethodPatch, server.URL+"/v1/projects/"+created.ID+"/members/user:"+leader.ID, "{", http.StatusBadRequest)
 }
 
+func TestHTTPPaginationAccountAndAvatarValidationBranches(t *testing.T) {
+	_, handler, _ := testutil.NewTestHandler(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	transport := server.Client().Transport
+
+	admin := newTestClient(t, transport)
+	setupAdminViaAPI(t, admin, server.URL, "Paging Admin", "paging.admin@example.com", "PagingAdmin123!")
+	createLeaderViaAPI(t, admin, server.URL, "Paging Leader A", "paging.a@example.com")
+	createLeaderViaAPI(t, admin, server.URL, "Paging Leader B", "paging.b@example.com")
+
+	var setupStatus struct {
+		Initialized bool `json:"initialized"`
+	}
+	getJSONT(t, admin, server.URL+"/v1/setup/status", http.StatusOK, &setupStatus)
+	if !setupStatus.Initialized {
+		t.Fatalf("setup status after admin=%#v, want initialized", setupStatus)
+	}
+	var usersPage struct {
+		Items      []apiUser `json:"items"`
+		HasNext    bool      `json:"has_next"`
+		NextCursor string    `json:"next_cursor"`
+		PageSize   int       `json:"page_size"`
+	}
+	getJSONT(t, admin, server.URL+"/v1/admin/users?limit=1", http.StatusOK, &usersPage)
+	if len(usersPage.Items) != 1 || !usersPage.HasNext || usersPage.NextCursor == "" || usersPage.PageSize != 1 {
+		t.Fatalf("admin user page mismatch: %#v", usersPage)
+	}
+	expectRawStatusT(t, admin, http.MethodPatch, server.URL+"/v1/users/me", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, admin, http.MethodPatch, server.URL+"/v1/users/me", map[string]string{}, http.StatusBadRequest, "no account changes provided")
+	expectRawStatusT(t, admin, http.MethodPost, server.URL+"/v1/users/me/password", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, admin, http.MethodPost, server.URL+"/v1/users/me/password", map[string]string{
+		"current_password": "wrong",
+		"new_password":     "StillValid123!",
+	}, http.StatusBadRequest, "current password is incorrect")
+	expectRawMultipartStatusT(t, admin, http.MethodPost, server.URL+"/v1/users/me/avatar", "bad multipart", http.StatusBadRequest)
+	doMultipartUpload(t, admin, server.URL+"/v1/users/me/avatar", "wrong", "avatar.png", pngBytesHTTP(t), http.StatusBadRequest, nil)
+	doMultipartUpload(t, admin, server.URL+"/v1/users/me/avatar", "file", "avatar.txt", []byte("not an image"), http.StatusBadRequest, nil)
+
+	leader := newTestClient(t, transport)
+	loginViaAPI(t, leader, server.URL, "paging.a@example.com", "Leader123!")
+	var firstProject apiProject
+	postJSONT(t, leader, server.URL+"/v1/projects", map[string]string{
+		"name":             "Paging Project A",
+		"initial_markdown": "# A\n",
+	}, http.StatusCreated, &firstProject)
+	postJSONT(t, leader, server.URL+"/v1/projects", map[string]string{
+		"name":             "Paging Project B",
+		"initial_markdown": "# B\n",
+	}, http.StatusCreated, nil)
+	var projectPage struct {
+		Items      []apiProject `json:"items"`
+		HasNext    bool         `json:"has_next"`
+		NextCursor string       `json:"next_cursor"`
+		PageSize   int          `json:"page_size"`
+	}
+	getJSONT(t, leader, server.URL+"/v1/projects?limit=1", http.StatusOK, &projectPage)
+	if len(projectPage.Items) != 1 || !projectPage.HasNext || projectPage.NextCursor == "" || projectPage.PageSize != 1 {
+		t.Fatalf("project page mismatch: %#v", projectPage)
+	}
+
+	var initial apiCommit
+	getJSONT(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/document", http.StatusOK, &initial)
+	postJSONT(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/commits", map[string]string{
+		"base_commit_id":   initial.ID,
+		"content_markdown": "# A\nv2\n",
+	}, http.StatusCreated, nil)
+	var commitPage struct {
+		Items      []apiCommit `json:"items"`
+		HasNext    bool        `json:"has_next"`
+		NextCursor string      `json:"next_cursor"`
+	}
+	getJSONT(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/commits?limit=1", http.StatusOK, &commitPage)
+	if len(commitPage.Items) != 1 || !commitPage.HasNext || commitPage.NextCursor == "" {
+		t.Fatalf("commit page mismatch: %#v", commitPage)
+	}
+
+	doMultipartUpload(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/files", "file", "one.txt", []byte("one"), http.StatusCreated, nil)
+	doMultipartUpload(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/files", "file", "two.txt", []byte("two"), http.StatusCreated, nil)
+	var filePage struct {
+		Items      []apiProjectFile `json:"items"`
+		HasNext    bool             `json:"has_next"`
+		NextCursor string           `json:"next_cursor"`
+	}
+	getJSONT(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/files?limit=1", http.StatusOK, &filePage)
+	if len(filePage.Items) != 1 || !filePage.HasNext || filePage.NextCursor == "" {
+		t.Fatalf("file page mismatch: %#v", filePage)
+	}
+	var emptySearch struct {
+		Items []searchItem `json:"items"`
+	}
+	getJSONT(t, leader, server.URL+"/v1/search?q=%20%20%20", http.StatusOK, &emptySearch)
+	if len(emptySearch.Items) != 0 {
+		t.Fatalf("empty search returned %#v", emptySearch.Items)
+	}
+}
+
 type apiUserWithAvatar struct {
 	apiUser
 	AvatarURL string `json:"avatar_url"`

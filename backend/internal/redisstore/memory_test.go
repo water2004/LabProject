@@ -2,6 +2,7 @@ package redisstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -25,6 +26,15 @@ func TestMemoryStoreAccessTokensAndAuthCacheLifecycle(t *testing.T) {
 	}
 	if got != first {
 		t.Fatalf("first access token mismatch: got %#v want %#v", got, first)
+	}
+	if err := store.DeleteAccessToken(ctx, "access-one"); err != nil {
+		t.Fatalf("delete one access token: %v", err)
+	}
+	if _, err := store.GetAccessToken(ctx, "access-one"); !errors.Is(err, ErrCacheMiss) {
+		t.Fatalf("single deleted token error=%v, want ErrCacheMiss", err)
+	}
+	if err := store.SetAccessToken(ctx, first, time.Minute); err != nil {
+		t.Fatalf("set first access token again: %v", err)
 	}
 
 	if err := store.DeleteAccessTokensByUserExcept(ctx, "usr_1", "access-two"); err != nil {
@@ -77,6 +87,9 @@ func TestMemoryStoreAccessTokensAndAuthCacheLifecycle(t *testing.T) {
 	if _, err := store.GetAuthUser(ctx, "usr_1"); !errors.Is(err, ErrCacheMiss) {
 		t.Fatalf("invalidated auth user error=%v, want ErrCacheMiss", err)
 	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close memory store: %v", err)
+	}
 }
 
 func TestMemoryStoreReturnsConfiguredErrorsWithoutMutatingState(t *testing.T) {
@@ -95,5 +108,45 @@ func TestMemoryStoreReturnsConfiguredErrorsWithoutMutatingState(t *testing.T) {
 	}
 	if err := store.SetAuthUser(ctx, AuthUser{ID: "usr_1"}, time.Minute); err == nil || err.Error() != "redis unavailable" {
 		t.Fatalf("set auth user error=%v, want configured error", err)
+	}
+}
+
+func TestRedisStorePureKeyAndJSONHelpers(t *testing.T) {
+	defaulted := New(nil, "")
+	if got := defaulted.key("a", "b"); got != "labproject:a:b" {
+		t.Fatalf("default key=%q, want labproject:a:b", got)
+	}
+	prefixed := New(nil, "tenant")
+	if got := prefixed.key("auth", "user", "usr_1"); got != "tenant:auth:user:usr_1" {
+		t.Fatalf("prefixed key=%q", got)
+	}
+	withColon := New(nil, "tenant:")
+	if got := withColon.accessTokenKey("tok"); got != "tenant:auth:access:tok" {
+		t.Fatalf("access token key=%q", got)
+	}
+	if got := withColon.accessUserKey("usr_1"); got != "tenant:auth:access_by_user:usr_1" {
+		t.Fatalf("access user key=%q", got)
+	}
+	if got := withColon.authUserKey("usr_1"); got != "tenant:auth:user:usr_1" {
+		t.Fatalf("auth user key=%q", got)
+	}
+	if err := withColon.Close(); err != nil {
+		t.Fatalf("close nil redis store: %v", err)
+	}
+
+	raw, err := encodeJSON(AccessToken{TokenHash: "tok", UserID: "usr_1"})
+	if err != nil {
+		t.Fatalf("encode access token: %v", err)
+	}
+	var decoded AccessToken
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("decode encoded access token: %v", err)
+	}
+	if decoded.TokenHash != "tok" || decoded.UserID != "usr_1" {
+		t.Fatalf("decoded access token mismatch: %#v", decoded)
+	}
+	gotHashes := hashesExcept([]string{"keep", "drop-a", "drop-b"}, "keep")
+	if len(gotHashes) != 2 || gotHashes[0] != "drop-a" || gotHashes[1] != "drop-b" {
+		t.Fatalf("hashesExcept=%#v", gotHashes)
 	}
 }

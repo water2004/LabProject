@@ -271,6 +271,99 @@ func TestAuthServiceRejectsMissingRefreshAndPropagatesCacheSetFailures(t *testin
 	}
 }
 
+func TestAuthServiceRejectsDisabledRefreshWithoutDeletingTokenFirst(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "disabled-refresh@example.com",
+		Password:    "DisabledRefresh123!",
+		DisplayName: "Disabled Refresh",
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redisstore.NewMemoryStore()}
+	session, err := svc.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("issue session: %v", err)
+	}
+	if _, err := db.Pool().Exec(ctx, `UPDATE permission_subjects SET status='disabled' WHERE user_id=$1`, user.ID); err != nil {
+		t.Fatalf("disable subject without deleting refresh token: %v", err)
+	}
+	if _, _, err := svc.RotateRefresh(ctx, session.RefreshToken); !errors.Is(err, auth.ErrInvalidRefresh) {
+		t.Fatalf("disabled user refresh error=%v, want ErrInvalidRefresh", err)
+	}
+}
+
+func TestAuthServicePropagatesSessionIssueAndRevocationFailures(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "issue-failure@example.com",
+		Password:    "IssueFailure123!",
+		DisplayName: "Issue Failure",
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	cacheErr := errors.New("set access failed")
+	redis := redisstore.NewMemoryStore()
+	redis.Err = cacheErr
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+	if _, _, err := svc.Login(ctx, user.Email, "IssueFailure123!"); !errors.Is(err, cacheErr) {
+		t.Fatalf("login issue-session error=%v, want cache error", err)
+	}
+
+	redis.Err = nil
+	session, err := svc.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("issue session before revoke failure: %v", err)
+	}
+	db.Close()
+	if err := svc.RevokeSession(ctx, "", session.RefreshToken); err == nil {
+		t.Fatal("RevokeSession refresh delete error=nil, want database error")
+	}
+}
+
+func TestAuthServiceRejectsAccessTokenForMissingUserAndPropagatesAuthUserDatabaseErrors(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "missing-access@example.com",
+		Password:    "MissingAccess123!",
+		DisplayName: "Missing Access",
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	redis := redisstore.NewMemoryStore()
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+	if err := redis.SetAccessToken(ctx, redisstore.AccessToken{
+		TokenHash: auth.TokenHash("ghost-access"),
+		UserID:    "usr_missing",
+		ExpiresAt: database.NowMS() + 60_000,
+		CreatedAt: database.NowMS(),
+	}, cfg.AccessDuration); err != nil {
+		t.Fatalf("seed ghost access token: %v", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, "ghost-access"); !errors.Is(err, auth.ErrInvalidRefresh) || ok {
+		t.Fatalf("ghost access ok=%v err=%v, want ErrInvalidRefresh", ok, err)
+	}
+
+	if err := redis.SetAccessToken(ctx, redisstore.AccessToken{
+		TokenHash: auth.TokenHash("db-error-access"),
+		UserID:    user.ID,
+		ExpiresAt: database.NowMS() + 60_000,
+		CreatedAt: database.NowMS(),
+	}, cfg.AccessDuration); err != nil {
+		t.Fatalf("seed db-error access token: %v", err)
+	}
+	db.Close()
+	if _, ok, err := svc.ActorForAccess(ctx, "db-error-access"); err == nil || ok {
+		t.Fatalf("db-error access ok=%v err=%v, want database error", ok, err)
+	}
+}
+
 func TestAuthServicePropagatesDatabaseErrors(t *testing.T) {
 	ctx := context.Background()
 	db, cfg := testutil.NewTestDB(t)

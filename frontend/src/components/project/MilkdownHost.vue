@@ -1,17 +1,44 @@
 <template>
-  <div class="flex flex-col h-full">
-    <!-- Toolbar -->
-    <div class="flex items-center gap-1 px-3 py-2 border-b border-[var(--color-border)] overflow-x-auto scrollbar-none">
-      <button
-        v-for="b in toolbarButtons"
-        :key="b.title"
-        type="button"
-        :title="b.title"
-        class="inline-flex items-center justify-center w-8 h-8 rounded text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors"
-        @click="b.run"
+  <div class="flex flex-col h-full min-h-0">
+    <!-- Slim pinned header: table insert + source toggle. Formatting lives in
+         Crepe's floating selection toolbar and slash (/) menu, so nothing here
+         scrolls away with the document. -->
+    <div class="flex items-center gap-1 px-3 py-2 border-b border-[var(--color-border)] shrink-0">
+      <el-popover
+        :visible="tablePickerOpen"
+        placement="bottom-start"
+        :width="220"
+        trigger="manual"
       >
-        <component :is="b.icon" class="w-4 h-4" />
-      </button>
+        <template #reference>
+          <button
+            type="button"
+            title="插入表格"
+            class="inline-flex items-center justify-center w-8 h-8 rounded text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors"
+            @click="tablePickerOpen = !tablePickerOpen"
+          >
+            <el-icon class="w-4 h-4"><Grid /></el-icon>
+          </button>
+        </template>
+        <div>
+          <div class="grid gap-1 mb-2" :style="{ gridTemplateColumns: `repeat(${MAX_COLS}, 1fr)` }">
+            <span
+              v-for="cell in gridCells"
+              :key="cell.r + '-' + cell.c"
+              class="w-4 h-4 rounded-sm border cursor-pointer transition-colors"
+              :style="cellStyle(cell.r, cell.c)"
+              @mouseenter="hoverR = cell.r; hoverC = cell.c"
+              @click="insertTable(cell.r, cell.c)"
+            />
+          </div>
+          <div class="text-xs text-center text-[var(--color-text-secondary)]">
+            {{ hoverR }} × {{ hoverC }}
+          </div>
+        </div>
+      </el-popover>
+      <span class="text-xs text-[var(--color-text-tertiary)] ml-1 hidden sm:inline">
+        输入 / 插入代码块、公式、图片…选中文字弹出格式工具栏
+      </span>
       <div class="flex-1" />
       <button
         type="button"
@@ -24,42 +51,25 @@
       </button>
     </div>
 
-    <!-- Milkdown mounts here -->
-    <div
-      class="flex-1 overflow-auto"
-      @keydown="onKeydown"
-    >
+    <!-- Editor surface scrolls internally so the header above stays pinned. -->
+    <div class="flex-1 overflow-auto min-h-0" @keydown="onKeydown">
       <Milkdown />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Milkdown, useEditor } from '@milkdown/vue'
-import { Editor, rootCtx, defaultValueCtx, editorViewCtx } from '@milkdown/kit/core'
-import { commonmark } from '@milkdown/kit/preset/commonmark'
-import { gfm } from '@milkdown/kit/preset/gfm'
-import { history } from '@milkdown/kit/plugin/history'
-import { listener, listenerCtx } from '@milkdown/kit/plugin/listener'
-import { clipboard } from '@milkdown/kit/plugin/clipboard'
-import { upload, uploadConfig, type Uploader } from '@milkdown/kit/plugin/upload'
+import { Crepe } from '@milkdown/crepe'
+import { editorViewCtx } from '@milkdown/kit/core'
+import { listenerCtx } from '@milkdown/kit/plugin/listener'
 import { callCommand, replaceAll } from '@milkdown/kit/utils'
-import {
-  toggleStrongCommand,
-  toggleEmphasisCommand,
-  wrapInHeadingCommand,
-  wrapInBulletListCommand,
-  wrapInOrderedListCommand,
-  wrapInBlockquoteCommand,
-  createCodeBlockCommand,
-} from '@milkdown/kit/preset/commonmark'
-import type { Node, Schema } from '@milkdown/kit/prose/model'
-import { markRaw } from 'vue'
-import {
-  EditPen, MagicStick, Document, List, Operation, ChatDotRound, Postcard,
-} from '@element-plus/icons-vue'
+import { insertTableCommand } from '@milkdown/kit/preset/gfm'
+import { languages } from '@codemirror/language-data'
+import { EditPen, Grid } from '@element-plus/icons-vue'
 import { uploadFile } from '@/api'
+import { renderMermaid } from './mermaidPreview'
 
 const props = defineProps<{
   modelValue: string
@@ -73,55 +83,50 @@ const emit = defineEmits<{
   (e: 'uploading', value: boolean): void
 }>()
 
-// Guard against the feedback loop: when Milkdown emits an update we store it
-// here, so the modelValue watcher below can tell "this change came from us"
-// (skip) apart from "external change" (draft sync / discard → replaceAll).
+// Feedback-loop guard: remember what Milkdown last emitted so the modelValue
+// watcher can tell "our own change" (skip) from "external change" (replaceAll).
 let lastEmitted = props.modelValue
 
-// Custom uploader: push each dropped/pasted image through our file API and
-// return image nodes pointing at the stored URL.
-const uploader: Uploader = async (files, schema: Schema) => {
-  const images: Node[] = []
-  emit('uploading', true)
-  try {
-    for (let i = 0; i < files.length; i++) {
-      const file = files.item(i)
-      if (!file || !file.type.startsWith('image/')) continue
-      const record = await uploadFile(props.projectId, file, file.name)
-      const url = record.download_url || `/v1/projects/${props.projectId}/files/${record.id}/download`
-      const node = schema.nodes.image.createAndFill({
-        src: url,
-        alt: record.original_name || file.name,
-      })
-      if (node) images.push(node)
-    }
-  } finally {
-    emit('uploading', false)
-  }
-  return images
-}
-
-const { get } = useEditor((root) =>
-  Editor.make()
-    .config((ctx) => {
-      ctx.set(rootCtx, root)
-      ctx.set(defaultValueCtx, props.modelValue)
-      ctx.update(uploadConfig.key, (prev) => ({ ...prev, uploader }))
-      ctx.get(listenerCtx).markdownUpdated((_ctx, markdown) => {
-        lastEmitted = markdown
-        emit('update:modelValue', markdown)
-      })
+const { get } = useEditor((root) => {
+  const crepe = new Crepe({
+    root,
+    defaultValue: props.modelValue,
+    featureConfigs: {
+      [Crepe.Feature.ImageBlock]: {
+        // Route uploads through our file API; return the stored URL.
+        onUpload: async (file: File) => {
+          emit('uploading', true)
+          try {
+            const record = await uploadFile(props.projectId, file, file.name)
+            return record.download_url || `/v1/projects/${props.projectId}/files/${record.id}/download`
+          } finally {
+            emit('uploading', false)
+          }
+        },
+      },
+      [Crepe.Feature.CodeMirror]: {
+        languages,
+        // Render ```mermaid fenced blocks as live diagrams. Any other language
+        // returns null → plain code preview. Mermaid stays standard markdown.
+        renderPreview: (language: string, content: string) => {
+          if (language?.toLowerCase() !== 'mermaid' || !content.trim()) return null
+          return renderMermaid(content)
+        },
+        previewOnlyByDefault: true,
+      },
+    },
+  })
+  // Crepe exposes the listener manager via .on().
+  crepe.on((listener) => {
+    listener.markdownUpdated((_ctx, markdown) => {
+      lastEmitted = markdown
+      emit('update:modelValue', markdown)
     })
-    .use(commonmark)
-    .use(gfm)
-    .use(history)
-    .use(listener)
-    .use(clipboard)
-    .use(upload),
-)
+  })
+  return crepe
+})
 
-// External content changes (draft restore, discard, remote sync) must be
-// pushed into the editor. Skip when the change is the one we just emitted.
+// External content changes (draft restore, discard, remote sync) → replaceAll.
 watch(
   () => props.modelValue,
   (next) => {
@@ -133,31 +138,43 @@ watch(
   },
 )
 
-function run(action: (ctx: any) => unknown) {
-  const editor = get()
-  if (!editor) return
-  editor.action(action)
-  // Return focus to the editable surface after a toolbar click.
-  editor.action((ctx) => {
-    ctx.get(editorViewCtx).focus()
-  })
-}
-
-const toolbarButtons = [
-  { title: '粗体', icon: markRaw(EditPen), run: () => run(callCommand(toggleStrongCommand.key)) },
-  { title: '斜体', icon: markRaw(MagicStick), run: () => run(callCommand(toggleEmphasisCommand.key)) },
-  { title: '标题', icon: markRaw(Document), run: () => run(callCommand(wrapInHeadingCommand.key, 2)) },
-  { title: '无序列表', icon: markRaw(List), run: () => run(callCommand(wrapInBulletListCommand.key)) },
-  { title: '有序列表', icon: markRaw(Operation), run: () => run(callCommand(wrapInOrderedListCommand.key)) },
-  { title: '引用', icon: markRaw(ChatDotRound), run: () => run(callCommand(wrapInBlockquoteCommand.key)) },
-  { title: '代码块', icon: markRaw(Postcard), run: () => run(callCommand(createCodeBlockCommand.key)) },
-]
-
 function onKeydown(e: KeyboardEvent) {
-  // Ctrl/Cmd+S bubbles up so the parent can force a draft save.
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     emit('save')
   }
+}
+
+/* ---- Table size grid picker ---- */
+const MAX_ROWS = 8
+const MAX_COLS = 8
+const tablePickerOpen = ref(false)
+const hoverR = ref(1)
+const hoverC = ref(1)
+
+const gridCells = computed(() => {
+  const cells: { r: number; c: number }[] = []
+  for (let r = 1; r <= MAX_ROWS; r++) {
+    for (let c = 1; c <= MAX_COLS; c++) cells.push({ r, c })
+  }
+  return cells
+})
+
+function cellStyle(r: number, c: number) {
+  const active = r <= hoverR.value && c <= hoverC.value
+  return {
+    background: active ? 'var(--color-accent)' : 'var(--color-surface)',
+    borderColor: active ? 'var(--color-accent)' : 'var(--color-border)',
+  }
+}
+
+function insertTable(rows: number, cols: number) {
+  const editor = get()
+  if (!editor) return
+  // insertTableCommand's row/col include the header row/first col semantics of
+  // the gfm table; pass the picked dimensions directly.
+  editor.action(callCommand(insertTableCommand.key, { row: rows, col: cols }))
+  editor.action((ctx) => ctx.get(editorViewCtx).focus())
+  tablePickerOpen.value = false
 }
 </script>

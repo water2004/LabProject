@@ -1,0 +1,63 @@
+/* Crepe editor structural styles (menus, toolbar, code block, table, latex).
+   We import the common layout CSS but NOT the frame theme — instead we map
+   Crepe's --crepe-* variables onto our own design tokens so the editor tracks
+   light/dark mode and the app's palette automatically. */
+@import '@milkdown/crepe/theme/common/style.css';
+
+.milkdown {
+  --crepe-color-background: var(--color-bg);
+  --crepe-color-on-background: var(--color-text);
+  --crepe-color-surface: var(--color-surface);
+  --crepe-color-surface-low: var(--color-bg-subtle);
+  --crepe-color-on-surface: var(--color-text);
+  --crepe-color-on-surface-variant: var(--color-text-secondary);
+  --crepe-color-outline: var(--color-border);
+  --crepe-color-primary: var(--color-accent);
+  --crepe-color-secondary: var(--color-accent-subtle);
+  --crepe-color-on-secondary: var(--color-text);
+  --crepe-color-inverse: var(--color-text);
+  --crepe-color-on-inverse: var(--color-bg);
+  --crepe-color-inline-code: var(--color-danger);
+  --crepe-color-error: var(--color-danger);
+  --crepe-color-hover: var(--color-surface-hover);
+  --crepe-color-selected: var(--color-accent-subtle);
+  --crepe-color-inline-area: var(--color-surface-hover);
+
+  --crepe-font-title: inherit;
+  --crepe-font-default: inherit;
+  --crepe-font-code: var(--font-mono);
+
+  --crepe-shadow-1: var(--shadow-sm);
+  --crepe-shadow-2: var(--shadow-md);
+
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+/* The editable surface fills its (scrolling) container. */
+.milkdown .ProseMirror {
+  padding: 1.25rem 1.5rem;
+  min-height: 100%;
+  outline: none;
+}
+
+/* Typography parity with the read-mode markdown-preview. */
+.milkdown .ProseMirror h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; }
+.milkdown .ProseMirror h2 { font-size: 1.4rem; font-weight: 600; letter-spacing: -0.01em; }
+.milkdown .ProseMirror h3 { font-size: 1.15rem; font-weight: 600; }
+
+/* Mermaid diagram preview rendered in code-block preview area. */
+.mermaid-preview {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  overflow-x: auto;
+}
+.mermaid-preview.mermaid-error {
+  display: block;
+  color: var(--color-danger);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.mermaid-preview svg { max-width: 100%; height: auto; }

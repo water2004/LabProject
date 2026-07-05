@@ -1,5 +1,7 @@
 <template>
-  <div class="card overflow-hidden flex flex-col relative" :style="{ minHeight: '500px' }">
+  <!-- Bounded height + internal scroll so the pinned header/toolbar never
+       scrolls out of reach as the document grows. -->
+  <div class="card overflow-hidden flex flex-col relative" :style="{ height: 'calc(100vh - 220px)', minHeight: '480px' }">
     <!-- WYSIWYG mode -->
     <template v-if="mode === 'wysiwyg'">
       <MilkdownProvider>
@@ -56,6 +58,7 @@ import { ref } from 'vue'
 import { MilkdownProvider } from '@milkdown/vue'
 import { View } from '@element-plus/icons-vue'
 import MilkdownHost from './MilkdownHost.vue'
+import '@/styles/crepe-editor.css'
 
 const props = defineProps<{
   modelValue: string

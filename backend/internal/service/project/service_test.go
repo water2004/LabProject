@@ -529,6 +529,124 @@ func TestProjectServiceSearchFiltersVisibilityAndReindexes(t *testing.T) {
 	}
 }
 
+func TestProjectServiceAdminAnyPermissionsAndDefaultDocument(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	admin, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "project-admin@example.com",
+		Password:    "Admin123!",
+		DisplayName: "Project Admin",
+	})
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	owner := createProjectTestUser(t, db, "admin-any-owner@example.com")
+	viewer := createProjectTestUser(t, db, "admin-any-viewer@example.com")
+	index, err := search.Open(filepath.Join(t.TempDir(), "admin-any.bleve"))
+	if err != nil {
+		t.Fatalf("open search index: %v", err)
+	}
+	defer index.Close()
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir, SearchIndex: index}
+
+	if _, err := svc.CreateProject(ctx, actorFor(*admin), project.CreateProjectInput{Name: "Admin Should Not Create"}); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("admin create project error=%v, want ErrForbidden", err)
+	}
+	created, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:        "Default Document",
+		Description: "admin any",
+	})
+	if err != nil {
+		t.Fatalf("owner create project: %v", err)
+	}
+	head, err := svc.HeadDocument(ctx, actorFor(*admin), created.ID)
+	if err != nil {
+		t.Fatalf("admin head document: %v", err)
+	}
+	if head.ContentMarkdown != "# Default Document\n" {
+		t.Fatalf("default document=%q", head.ContentMarkdown)
+	}
+	adminView, err := svc.Project(ctx, actorFor(*admin), created.ID)
+	if err != nil {
+		t.Fatalf("admin project: %v", err)
+	}
+	if adminView.MyAccessLevel != "admin" {
+		t.Fatalf("admin access level=%q", adminView.MyAccessLevel)
+	}
+	if err := svc.SetProjectColor(ctx, actorFor(*admin), created.ID, "indigo"); err != nil {
+		t.Fatalf("admin set color: %v", err)
+	}
+	if err := svc.SetProjectStatus(ctx, actorFor(*admin), created.ID, "archived"); err != nil {
+		t.Fatalf("admin archive project: %v", err)
+	}
+	if err := svc.SetProjectStatus(ctx, actorFor(*admin), created.ID, "active"); err != nil {
+		t.Fatalf("admin unarchive project: %v", err)
+	}
+	if err := svc.UpsertMember(ctx, actorFor(*admin), created.ID, project.MemberInput{
+		UserID:      viewer.ID,
+		AccessLevel: "editor",
+	}); err != nil {
+		t.Fatalf("admin upsert member: %v", err)
+	}
+	members, err := svc.ListMembers(ctx, actorFor(*admin), created.ID)
+	if err != nil {
+		t.Fatalf("admin list members: %v", err)
+	}
+	if len(members) != 1 || members[0].UserID != viewer.ID {
+		t.Fatalf("admin members mismatch: %#v", members)
+	}
+	file, err := svc.UploadFile(ctx, actorFor(*admin), created.ID, "admin.txt", "text/plain", strings.NewReader("admin file"))
+	if err != nil {
+		t.Fatalf("admin upload file: %v", err)
+	}
+	if _, _, err := svc.File(ctx, actorFor(*admin), created.ID, file.ID); err != nil {
+		t.Fatalf("admin read file: %v", err)
+	}
+	adminDraft, err := svc.SaveDraft(ctx, actorFor(*admin), created.ID, project.CommitInput{
+		BaseCommitID:    head.ID,
+		ContentMarkdown: "# Admin Edit\nadmin-search-token\n",
+	})
+	if err != nil {
+		t.Fatalf("admin save draft: %v", err)
+	}
+	if !adminDraft.Dirty {
+		t.Fatalf("admin draft mismatch: %#v", adminDraft)
+	}
+	commit, err := svc.Commit(ctx, actorFor(*admin), created.ID, project.CommitInput{
+		BaseCommitID:    head.ID,
+		ContentMarkdown: "# Admin Edit\nadmin-search-token\n",
+	})
+	if err != nil {
+		t.Fatalf("admin commit: %v", err)
+	}
+	results, err := svc.Search(ctx, actorFor(*admin), "admin-search-token")
+	if err != nil {
+		t.Fatalf("admin search: %v", err)
+	}
+	if len(results) != 1 || results[0].ProjectID != created.ID {
+		t.Fatalf("admin search results mismatch: %#v", results)
+	}
+	rollback, err := svc.Rollback(ctx, actorFor(*admin), created.ID, head.ID, project.CommitInput{
+		BaseCommitID: commit.ID,
+	})
+	if err != nil {
+		t.Fatalf("admin rollback: %v", err)
+	}
+	if rollback.ContentMarkdown != head.ContentMarkdown {
+		t.Fatalf("admin rollback mismatch: %#v", rollback)
+	}
+	if err := svc.TransferOwner(ctx, actorFor(*admin), created.ID, admin.ID, false); err != nil {
+		t.Fatalf("admin transfer to self: %v", err)
+	}
+	transferred, err := svc.Project(ctx, actorFor(*admin), created.ID)
+	if err != nil {
+		t.Fatalf("admin project after transfer: %v", err)
+	}
+	if transferred.OwnerUserID != admin.ID || transferred.MyAccessLevel != "admin" {
+		t.Fatalf("admin transfer mismatch: %#v", transferred)
+	}
+}
+
 func TestCreateProjectCleansStorageWhenPostgresCreateFails(t *testing.T) {
 	ctx := context.Background()
 	db, cfg := testutil.NewTestDB(t)

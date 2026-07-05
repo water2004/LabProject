@@ -283,6 +283,31 @@ func TestProjectsImportMetadataStatusTransferAndAllVisibleContracts(t *testing.T
 	if oldOwnerMember == nil || oldOwnerMember.AccessLevel != "editor" || oldOwnerMember.UserID != owner.ID {
 		t.Fatalf("old owner editor member mismatch: %#v", oldOwnerMember)
 	}
+	if err := db.UpsertMember(ctx, imported[1].ID, viewer.ID, "editor", "user:"+successor.ID); err != nil {
+		t.Fatalf("seed future owner member: %v", err)
+	}
+	if err := db.TransferProjectOwner(ctx, imported[1].ID, viewer.ID, "user:"+viewer.ID,
+		successor.ID, "user:"+successor.ID, "user:"+admin.ID, false); err != nil {
+		t.Fatalf("transfer to existing member: %v", err)
+	}
+	transferredTwo, err := db.ProjectByID(ctx, imported[1].ID)
+	if err != nil {
+		t.Fatalf("second project after transfer: %v", err)
+	}
+	if transferredTwo == nil || transferredTwo.OwnerUserID != viewer.ID || transferredTwo.MemberCount != 1 {
+		t.Fatalf("second transferred project mismatch: %#v", transferredTwo)
+	}
+	newOwnerMember, err := db.MemberForSubject(ctx, imported[1].ID, "user:"+viewer.ID)
+	if err != nil {
+		t.Fatalf("new owner member after transfer: %v", err)
+	}
+	if newOwnerMember != nil {
+		t.Fatalf("new owner member should be revoked, got %#v", newOwnerMember)
+	}
+	if err := db.TransferProjectOwner(ctx, "prj_missing", viewer.ID, "user:"+viewer.ID,
+		successor.ID, "user:"+successor.ID, "user:"+admin.ID, false); err == nil {
+		t.Fatal("missing project transfer should fail")
+	}
 }
 
 func mustCreateUser(t *testing.T, db *database.DB, email, role string) database.User {

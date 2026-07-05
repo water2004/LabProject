@@ -306,6 +306,100 @@ func TestUsersListAvatarAndRefreshTokenContracts(t *testing.T) {
 		t.Fatalf("delete all refresh tokens for user: %v", err)
 	}
 	assertRefreshExists(t, db, "refresh-keep", false)
+	if err := db.CreateRefreshToken(ctx, second.ID, "refresh-empty-keep", database.NowMS()+60_000); err != nil {
+		t.Fatalf("create empty keep refresh: %v", err)
+	}
+	if err := db.DeleteRefreshTokensForUserExcept(ctx, second.ID, ""); err != nil {
+		t.Fatalf("delete refresh tokens with empty keep: %v", err)
+	}
+	assertRefreshExists(t, db, "refresh-empty-keep", false)
+}
+
+func TestUsersRejectInvalidWritesAndMissingRowsExactly(t *testing.T) {
+	ctx := context.Background()
+	db, _ := testutil.NewTestDB(t)
+
+	if _, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email:       "bad",
+		Password:    "Password123!",
+		DisplayName: "Bad Email",
+		RoleID:      database.RoleProjectLeader,
+	}); !errors.Is(err, database.ErrInvalidEmail) {
+		t.Fatalf("invalid create email error=%v, want ErrInvalidEmail", err)
+	}
+	if _, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email:       "short@example.com",
+		Password:    "short",
+		DisplayName: "Short Password",
+		RoleID:      database.RoleProjectLeader,
+	}); !errors.Is(err, database.ErrInvalidPassword) {
+		t.Fatalf("invalid create password error=%v, want ErrInvalidPassword", err)
+	}
+	if _, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email:       "blank@example.com",
+		Password:    "Password123!",
+		DisplayName: "   ",
+		RoleID:      database.RoleProjectLeader,
+	}); !errors.Is(err, database.ErrInvalidDisplayName) {
+		t.Fatalf("blank display name error=%v, want ErrInvalidDisplayName", err)
+	}
+	if _, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email:       "role@example.com",
+		Password:    "Password123!",
+		DisplayName: "Bad Role",
+		RoleID:      "unknown",
+	}); !errors.Is(err, database.ErrInvalidRole) {
+		t.Fatalf("invalid role error=%v, want ErrInvalidRole", err)
+	}
+
+	admin, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "validation-admin@example.com",
+		Password:    "Admin123!",
+		DisplayName: "Validation Admin",
+	})
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	leader, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email:       "validation-leader@example.com",
+		Password:    "Password123!",
+		DisplayName: "Validation Leader",
+		RoleID:      database.RoleProjectLeader,
+	})
+	if err != nil {
+		t.Fatalf("create leader: %v", err)
+	}
+	duplicate := admin.Email
+	if _, err := db.UpdateOwnAccount(ctx, leader.ID, &duplicate, nil); !errors.Is(err, database.ErrDuplicateEmail) {
+		t.Fatalf("duplicate update email error=%v, want ErrDuplicateEmail", err)
+	}
+	if _, err := db.UpdateOwnAccount(ctx, "usr_missing", &duplicate, nil); !errors.Is(err, database.ErrUserNotFound) {
+		t.Fatalf("missing update account error=%v, want ErrUserNotFound", err)
+	}
+	if err := db.UpdateUserStatus(ctx, leader.ID, "deleted"); !errors.Is(err, database.ErrInvalidStatus) {
+		t.Fatalf("invalid status error=%v, want ErrInvalidStatus", err)
+	}
+	if err := db.UpdateUserStatus(ctx, "usr_missing", "disabled"); !errors.Is(err, database.ErrUserNotFound) {
+		t.Fatalf("missing status update error=%v, want ErrUserNotFound", err)
+	}
+	if err := db.ResetUserPassword(ctx, leader.ID, "short"); !errors.Is(err, database.ErrInvalidPassword) {
+		t.Fatalf("short reset password error=%v, want ErrInvalidPassword", err)
+	}
+	if err := db.ResetUserPassword(ctx, "usr_missing", "Valid123!"); !errors.Is(err, database.ErrUserNotFound) {
+		t.Fatalf("missing reset password error=%v, want ErrUserNotFound", err)
+	}
+	if err := db.ChangeOwnPassword(ctx, leader.ID, "Password123!", "short", ""); !errors.Is(err, database.ErrInvalidPassword) {
+		t.Fatalf("short change password error=%v, want ErrInvalidPassword", err)
+	}
+	if err := db.ChangeOwnPassword(ctx, "usr_missing", "Password123!", "Valid123!", ""); !errors.Is(err, database.ErrUserNotFound) {
+		t.Fatalf("missing change password error=%v, want ErrUserNotFound", err)
+	}
+	if err := db.UpdateUserStatus(ctx, leader.ID, "disabled"); err != nil {
+		t.Fatalf("disable leader: %v", err)
+	}
+	if err := db.ChangeOwnPassword(ctx, leader.ID, "Password123!", "Valid123!", ""); !errors.Is(err, database.ErrUserNotFound) {
+		t.Fatalf("disabled change password error=%v, want ErrUserNotFound", err)
+	}
 }
 
 func assertRefreshCount(t *testing.T, db *database.DB, userID string, want int) {

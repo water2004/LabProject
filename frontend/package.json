@@ -11,6 +11,10 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
+    "@milkdown/kit": "^7.21.2",
+    "@milkdown/plugin-upload": "^7.21.2",
+    "@milkdown/theme-nord": "^7.21.2",
+    "@milkdown/vue": "^7.21.2",
     "axios": "^1.7.9",
     "element-plus": "^2.10.4",
     "markdown-it": "^14.3.0",

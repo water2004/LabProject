@@ -136,43 +136,14 @@
         </div>
       </div>
 
-      <!-- Edit mode: split editor + preview -->
-      <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-[600px]">
-        <div class="card overflow-hidden flex flex-col relative">
-          <div class="flex items-center gap-1 px-3 py-2 border-b border-[var(--color-border)] overflow-x-auto scrollbar-none">
-            <button v-for="b in toolbarButtons" :key="b.title"
-              type="button" :title="b.title"
-              class="inline-flex items-center justify-center w-8 h-8 rounded text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] transition-colors"
-              @click="insertMarkdown(b.before, b.after)"
-            >
-              <component :is="b.icon" class="w-4 h-4" />
-            </button>
-          </div>
-          <textarea
-            ref="editorRef"
-            v-model="markdown"
-            class="flex-1 w-full resize-none p-4 font-mono text-sm leading-relaxed focus:outline-none border-0"
-            :style="{ background: 'var(--color-bg)', color: 'var(--color-text)', minHeight: '500px' }"
-            @input="queueSave"
-            @paste="handlePaste"
-            @keydown="handleEditorKeydown"
-            placeholder="开始编写文档...&#10;&#10;支持拖拽或粘贴图片直接上传，Ctrl+S 立即保存"
-          />
-          <div v-if="uploadingPaste" class="absolute bottom-3 right-3 flex items-center gap-2 px-3 py-1.5 rounded-md text-xs bg-[var(--color-accent-subtle)] text-[var(--color-accent)]">
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)] animate-pulse"></span>
-            上传粘贴的图片…
-          </div>
-        </div>
-        <div class="card overflow-hidden flex flex-col">
-          <div class="px-4 py-2 border-b border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)] uppercase tracking-wider">
-            实时预览
-          </div>
-          <article
-            class="markdown-preview flex-1 overflow-auto p-5"
-            :style="{ minHeight: '500px' }"
-            v-html="renderedMarkdown"
-          />
-        </div>
+      <!-- Edit mode: WYSIWYG editor (Milkdown) with a source toggle -->
+      <div v-else class="min-h-[600px]">
+        <MarkdownEditor
+          v-model="markdown"
+          :project-id="projectId"
+          @update:model-value="queueSave"
+          @save="flushSave"
+        />
       </div>
     </div>
 
@@ -496,12 +467,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, markRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, markRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
 import {
   ArrowLeft, Check, Close, Upload, Plus, Delete, View, InfoFilled, Box, FolderOpened,
-  EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document, Switch, Brush,
+  EditPen, Picture, More, Files, Document, Switch, Brush,
 } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
 import PageTabs from '@/components/layout/PageTabs.vue'
@@ -549,7 +520,6 @@ const draftState = ref('')
 const draftSavedAt = ref<number | null>(null)
 const saveTimer = ref<number | undefined>()
 const savingInFlight = ref(false)
-const uploadingPaste = ref(false)
 const committing = ref(false)
 const commitDialog = ref(false)
 const pickedNewMember = ref<UserSummary | null>(null)
@@ -568,7 +538,9 @@ const savingColor = ref(false)
 
 const session = useSession()
 const currentUserId = computed(() => session.currentUser.value?.id ?? '')
-const editorRef = ref<HTMLTextAreaElement | null>(null)
+// Lazy-loaded so ProseMirror/Milkdown (~470 KB) only downloads when the user
+// actually enters edit mode, keeping the initial app payload small.
+const MarkdownEditor = defineAsyncComponent(() => import('@/components/project/MarkdownEditor.vue'))
 
 const rollbackDialog = ref(false)
 const rollbackTarget = ref<Commit | null>(null)
@@ -661,16 +633,6 @@ const tabs = [
   { label: '历史', value: 'commits', icon: markRaw(More) },
   { label: '文件', value: 'files', icon: markRaw(Files) },
   { label: '共享', value: 'members', icon: markRaw(Document) },
-]
-
-const toolbarButtons = [
-  { title: '粗体', before: '**', after: '**', icon: markRaw(EditPen) },
-  { title: '斜体', before: '*', after: '*', icon: markRaw(MagicStick) },
-  { title: '标题', before: '### ', after: '', icon: markRaw(Document) },
-  { title: '列表', before: '- ', after: '', icon: markRaw(List) },
-  { title: '引用', before: '> ', after: '', icon: markRaw(ChatDotRound) },
-  { title: '链接', before: '[', after: '](url)', icon: markRaw(Link) },
-  { title: '图片', before: '![](', after: ')', icon: markRaw(Picture) },
 ]
 
 onMounted(load)
@@ -774,48 +736,6 @@ function accessLabel(level?: string) {
 // the browser's native undo history intact. Direct v-model reassignment
 // wipes the undo stack — execCommand doesn't. Selection changes on the
 // textarea are needed so replaceTargetRange only replaces the intended span.
-function insertAtSelection(text: string, selStart?: number, selEnd?: number) {
-  const el = editorRef.value
-  if (!el) return
-  el.focus()
-  if (selStart !== undefined) {
-    el.selectionStart = selStart
-    el.selectionEnd = selEnd ?? selStart
-  }
-  const ok = document.execCommand('insertText', false, text)
-  if (!ok) {
-    // Fallback: legacy execCommand is deprecated but still supported in every
-    // major browser for textareas. If a future browser drops it we lose undo,
-    // but at least the edit still lands.
-    const start = el.selectionStart
-    const end = el.selectionEnd
-    markdown.value = markdown.value.substring(0, start) + text + markdown.value.substring(end)
-    requestAnimationFrame(() => {
-      el.focus()
-      el.selectionStart = el.selectionEnd = start + text.length
-    })
-  }
-  // v-model reacts to the input event dispatched by execCommand, so no manual
-  // markdown.value = ... is needed here.
-  queueSave()
-}
-
-function insertMarkdown(before: string, after: string) {
-  const el = editorRef.value
-  if (!el) return
-  const start = el.selectionStart
-  const end = el.selectionEnd
-  const selected = markdown.value.substring(start, end)
-  const combined = before + selected + after
-  insertAtSelection(combined, start, end)
-  // Position cursor around the original selection so continued typing feels right.
-  requestAnimationFrame(() => {
-    el.focus()
-    el.selectionStart = start + before.length
-    el.selectionEnd = start + before.length + selected.length
-  })
-}
-
 function queueSave() {
   if (markdown.value === originalMarkdown.value) {
     draftState.value = ''
@@ -860,78 +780,6 @@ async function flushSave() {
     window.setTimeout(() => { void flushSave() }, 3000)
   } finally {
     savingInFlight.value = false
-  }
-}
-
-function handleEditorKeydown(e: KeyboardEvent) {
-  // Ctrl/Cmd + S — force save now
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-    e.preventDefault()
-    void flushSave()
-  }
-}
-
-async function handlePaste(e: ClipboardEvent) {
-  const items = e.clipboardData?.items
-  if (!items) return
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue
-    e.preventDefault()
-    const blob = item.getAsFile()
-    if (!blob) return
-    await uploadPastedImage(blob)
-    return
-  }
-}
-
-async function uploadPastedImage(blob: File) {
-  const el = editorRef.value
-  if (!el) return
-  const start = el.selectionStart
-  const end = el.selectionEnd
-
-  // Guess file extension from mime type.
-  const ext = (blob.type.split('/')[1] || 'png').split('+')[0]
-  const filename = `paste-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`
-
-  // Use a unique placeholder token so we can find it later even if the user
-  // types elsewhere while uploading. Insert via execCommand to keep undo intact.
-  const token = `⟦paste-${Math.random().toString(36).slice(2, 10)}⟧`
-  const placeholder = `![上传中 ${token}](uploading)`
-  insertAtSelection(placeholder, start, end)
-
-  uploadingPaste.value = true
-  try {
-    const record = await uploadFile(projectId.value, blob, filename)
-    // Prefer the absolute URL the backend computed (respects PUBLIC_URL config).
-    // Fall back to a relative /v1 path if the backend didn't populate it.
-    const link = record.download_url || `/v1/projects/${projectId.value}/files/${record.id}/download`
-    const alt = record.original_name || filename
-    const finalMd = `![${alt}](${link})`
-
-    // Locate the placeholder in the current buffer and replace it via
-    // execCommand so this counts as one undoable step too.
-    const idx = markdown.value.indexOf(placeholder)
-    if (idx >= 0) {
-      insertAtSelection(finalMd, idx, idx + placeholder.length)
-    } else {
-      // The user may have deleted the placeholder while uploading — fall back
-      // to appending at the current cursor.
-      insertAtSelection(finalMd)
-    }
-    // Refresh files list so it shows up in the Files tab too.
-    await reloadFiles()
-    queueSave()
-    ElMessage.success('图片已上传')
-  } catch {
-    const idx = markdown.value.indexOf(placeholder)
-    if (idx >= 0) {
-      insertAtSelection('', idx, idx + placeholder.length)
-    }
-    ElMessage.error('图片上传失败')
-  } finally {
-    uploadingPaste.value = false
   }
 }
 
@@ -1003,8 +851,8 @@ async function submitCommit() {
 
 function enterEditMode() {
   mode.value = 'edit'
-  // Focus the textarea shortly after the DOM shows it.
-  requestAnimationFrame(() => editorRef.value?.focus())
+  // The Milkdown editor mounts fresh from the current markdown; it manages
+  // its own focus.
 }
 
 function exitEditMode() {

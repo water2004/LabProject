@@ -522,6 +522,27 @@ func TestProjectServiceRejectsCreateAndMetadataPermissionEdges(t *testing.T) {
 	if _, err := svc.HeadDocument(ctx, actorFor(owner), created.ID); err == nil {
 		t.Fatal("HeadDocument with blocked project root error=nil, want project store open failure")
 	}
+	if _, err := svc.Draft(ctx, actorFor(owner), created.ID); err == nil {
+		t.Fatal("Draft with blocked project root error=nil, want project store open failure")
+	}
+	if err := svc.DiscardDraft(ctx, actorFor(owner), created.ID); err == nil {
+		t.Fatal("DiscardDraft with blocked project root error=nil, want project store open failure")
+	}
+	if _, err := svc.SaveDraft(ctx, actorFor(owner), created.ID, project.CommitInput{BaseCommitID: created.HeadCommitID}); err == nil {
+		t.Fatal("SaveDraft with blocked project root error=nil, want project store open failure")
+	}
+	if _, err := svc.Commit(ctx, actorFor(owner), created.ID, project.CommitInput{BaseCommitID: created.HeadCommitID}); err == nil {
+		t.Fatal("Commit with blocked project root error=nil, want project store open failure")
+	}
+	if _, err := svc.ListCommits(ctx, actorFor(owner), created.ID, 10, nil); err == nil {
+		t.Fatal("ListCommits with blocked project root error=nil, want project store open failure")
+	}
+	if _, err := svc.Diff(ctx, actorFor(owner), created.ID, created.HeadCommitID, ""); err == nil {
+		t.Fatal("Diff with blocked project root error=nil, want project store open failure")
+	}
+	if _, err := svc.Rollback(ctx, actorFor(owner), created.ID, created.HeadCommitID, project.CommitInput{BaseCommitID: created.HeadCommitID}); err == nil {
+		t.Fatal("Rollback with blocked project root error=nil, want project store open failure")
+	}
 }
 
 func TestProjectServiceUploadFileCleansPartialWritesOnReaderAndSQLiteFailures(t *testing.T) {
@@ -636,6 +657,59 @@ func TestProjectServiceSearchFiltersVisibilityAndReindexes(t *testing.T) {
 	if len(reindexedResults) != 1 || reindexedResults[0].ProjectID != created.ID {
 		t.Fatalf("reindexed search mismatch: %#v", reindexedResults)
 	}
+}
+
+func TestProjectServiceSearchRecordsReindexFailuresAndPropagatesIndexErrors(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createProjectTestUser(t, db, "search-error-owner@example.com")
+	closedIndex, err := search.Open(filepath.Join(t.TempDir(), "closed-index.bleve"))
+	if err != nil {
+		t.Fatalf("open closed search index: %v", err)
+	}
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir, SearchIndex: closedIndex}
+	if err := closedIndex.Close(); err != nil {
+		t.Fatalf("close search index: %v", err)
+	}
+	if _, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Closed Index",
+		InitialMarkdown: "# Closed Index\n",
+	}); err != nil {
+		t.Fatalf("create with closed search index should still succeed: %v", err)
+	}
+	assertTableCountProjectService(t, db, "search_reindex_jobs", 1)
+	if _, err := svc.Search(ctx, actorFor(owner), "closed"); err == nil {
+		t.Fatal("Search with closed search index error=nil, want index error")
+	}
+
+	reindex, err := search.Open(filepath.Join(t.TempDir(), "reindex-errors.bleve"))
+	if err != nil {
+		t.Fatalf("open reindex search index: %v", err)
+	}
+	defer reindex.Close()
+	createWithoutIndex := project.Service{DB: db, StorageDir: cfg.StorageDir}
+	broken, err := createWithoutIndex.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Broken Reindex",
+		InitialMarkdown: "# Broken Reindex\nmissing-head-token\n",
+	})
+	if err != nil {
+		t.Fatalf("create broken reindex project: %v", err)
+	}
+	svc = project.Service{DB: db, StorageDir: cfg.StorageDir, SearchIndex: reindex}
+	if err := os.RemoveAll(projectstore.ProjectRoot(cfg.StorageDir, broken.StorageKey)); err != nil {
+		t.Fatalf("remove project root before reindex: %v", err)
+	}
+	if err := os.WriteFile(projectstore.ProjectRoot(cfg.StorageDir, broken.StorageKey), []byte("blocks sqlite"), 0o644); err != nil {
+		t.Fatalf("write blocking project root: %v", err)
+	}
+	results, err := svc.Search(ctx, actorFor(owner), "missing-head-token")
+	if err != nil {
+		t.Fatalf("search with reindex open failure: %v", err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("search results with failed reindex=%#v, want none", results)
+	}
+	assertTableCountProjectService(t, db, "search_reindex_jobs", 3)
 }
 
 func TestProjectServiceAdminAnyPermissionsAndDefaultDocument(t *testing.T) {
@@ -868,6 +942,17 @@ func assertDirEntries(t *testing.T, path string, want []string) {
 	got := entryNames(mustReadDir(t, path))
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("dir %s entries=%#v, want %#v", path, got, want)
+	}
+}
+
+func assertTableCountProjectService(t *testing.T, db *database.DB, table string, want int) {
+	t.Helper()
+	var count int
+	if err := db.Pool().QueryRow(context.Background(), `SELECT COUNT(*) FROM `+table).Scan(&count); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	if count != want {
+		t.Fatalf("%s count=%d, want %d", table, count, want)
 	}
 }
 

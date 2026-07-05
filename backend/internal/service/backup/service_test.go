@@ -241,6 +241,59 @@ func TestBackupExportProjectWithoutWorkspaceStillWritesDatabaseMetadata(t *testi
 	}
 }
 
+func TestBackupImportRejectsExistingFilesAndCleansMovedFilesOnDatabaseFailure(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	admin := createBackupAdmin(t, db)
+	svc := backup.Service{DB: db, StorageDir: cfg.StorageDir}
+	sqlite := validProjectSQLiteBytes(t, "prj_file_conflict")
+	project := database.Project{
+		ID:             "prj_file_conflict",
+		Name:           "File Conflict",
+		OwnerUserID:    admin.ID,
+		OwnerSubjectID: "user:" + admin.ID,
+		Status:         "active",
+		StorageKey:     "prj_file_conflict",
+		HeadCommitID:   "cmt_1",
+		HeadCommitNo:   1,
+		CreatedAt:      100,
+		UpdatedAt:      100,
+	}
+	payload := zipWithFiles(t, map[string]any{
+		"manifest.json":                                  map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json":                         []database.Project{project},
+		"projects/prj_file_conflict/project.sqlite":      sqlite,
+		"projects/prj_file_conflict/files/placeholder":   []byte("placeholder"),
+		"projects/prj_file_conflict/files/nested/entry":  []byte("nested"),
+		"projects/prj_file_conflict/files/nested/.keep/": "",
+	})
+	if err := os.MkdirAll(projectstore.ProjectRoot(cfg.StorageDir, project.ID), 0o755); err != nil {
+		t.Fatalf("precreate final project root: %v", err)
+	}
+	_, err := svc.Import(ctx, actorForBackup(admin), bytes.NewReader(payload))
+	assertHTTPError(t, err, http.StatusConflict, "project files already exist")
+
+	missingOwner := project
+	missingOwner.ID = "prj_db_failure"
+	missingOwner.StorageKey = "prj_db_failure"
+	missingOwner.OwnerUserID = "usr_missing"
+	missingOwner.OwnerSubjectID = "user:usr_missing"
+	sqlite = validProjectSQLiteBytes(t, missingOwner.ID)
+	payload = zipWithFiles(t, map[string]any{
+		"manifest.json":                             map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json":                    []database.Project{missingOwner},
+		"projects/prj_db_failure/project.sqlite":    sqlite,
+		"projects/prj_db_failure/files/placeholder": []byte("placeholder"),
+	})
+	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(payload))
+	if err == nil {
+		t.Fatal("import with missing owner should fail")
+	}
+	if _, statErr := os.Stat(projectstore.ProjectRoot(cfg.StorageDir, missingOwner.ID)); !os.IsNotExist(statErr) {
+		t.Fatalf("moved project root stat err=%v, want cleanup", statErr)
+	}
+}
+
 func TestBackupImportRejectsTraversalProjectFilesBeforeUpsert(t *testing.T) {
 	ctx := context.Background()
 	db, cfg := testutil.NewTestDB(t)
@@ -350,6 +403,10 @@ func zipWithFiles(t *testing.T, files map[string]any) []byte {
 			if _, err := w.Write([]byte(typed)); err != nil {
 				t.Fatalf("write zip entry %s: %v", name, err)
 			}
+		case []byte:
+			if _, err := w.Write(typed); err != nil {
+				t.Fatalf("write zip entry %s: %v", name, err)
+			}
 		default:
 			if err := json.NewEncoder(w).Encode(typed); err != nil {
 				t.Fatalf("write json zip entry %s: %v", name, err)
@@ -360,6 +417,23 @@ func zipWithFiles(t *testing.T, files map[string]any) []byte {
 		t.Fatalf("close zip: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func validProjectSQLiteBytes(t *testing.T, projectID string) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "project.sqlite")
+	store, err := projectstore.Open(path)
+	if err != nil {
+		t.Fatalf("open project sqlite fixture: %v", err)
+	}
+	if _, err := store.InitProject(context.Background(), projectID, "# Backup Fixture\n", "user:owner", "owner"); err != nil {
+		store.Close()
+		t.Fatalf("init project sqlite fixture: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close project sqlite fixture: %v", err)
+	}
+	return readFile(t, path)
 }
 
 func assertHTTPError(t *testing.T, err error, wantStatus int, wantDetail string) {

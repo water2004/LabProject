@@ -483,6 +483,7 @@ import DiffPane from '@/components/project/DiffPane.vue'
 import FilePreview from '@/components/project/FilePreview.vue'
 import Avatar from '@/components/common/Avatar.vue'
 import UserSearchSelect from '@/components/common/UserSearchSelect.vue'
+import LoadMore from '@/components/common/LoadMore.vue'
 import {
   addMember, commitDocument, discardDraft, getCommitDiff, getDocument, getDraft, getProject,
   listCommits, listFiles, listMembers, revokeMember, rollbackCommit, saveDraft, transferProjectOwner,

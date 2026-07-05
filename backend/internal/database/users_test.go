@@ -402,6 +402,88 @@ func TestUsersRejectInvalidWritesAndMissingRowsExactly(t *testing.T) {
 	}
 }
 
+func TestDatabaseMethodsPropagateClosedPoolErrors(t *testing.T) {
+	ctx := context.Background()
+	db, _ := testutil.NewTestDB(t)
+	nextEmail := "closed-next@example.com"
+	nextName := "Closed Next"
+	db.Close()
+
+	if _, err := db.SystemInitialized(ctx); err == nil {
+		t.Fatal("SystemInitialized error=nil, want closed pool error")
+	}
+	if _, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email: "closed-admin@example.com", Password: "Password123!", DisplayName: "Closed Admin",
+	}); err == nil {
+		t.Fatal("CreateInitialAdmin error=nil, want closed pool error")
+	}
+	if _, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email: "closed-user@example.com", Password: "Password123!", DisplayName: "Closed User", RoleID: database.RoleProjectLeader,
+	}); err == nil {
+		t.Fatal("CreateUser error=nil, want closed pool error")
+	}
+	if _, err := db.SearchUsers(ctx, "closed", 10); err == nil {
+		t.Fatal("SearchUsers error=nil, want closed pool error")
+	}
+	if _, err := db.ListUsers(ctx, 10, nil); err == nil {
+		t.Fatal("ListUsers error=nil, want closed pool error")
+	}
+	if _, err := db.SetAvatarPath(ctx, "usr_closed", "avatars/usr_closed/a.png"); err == nil {
+		t.Fatal("SetAvatarPath error=nil, want closed pool error")
+	}
+	if _, err := db.AvatarPathForUser(ctx, "usr_closed"); err == nil {
+		t.Fatal("AvatarPathForUser error=nil, want closed pool error")
+	}
+	if err := db.UpdateUserStatus(ctx, "usr_closed", "active"); err == nil {
+		t.Fatal("UpdateUserStatus error=nil, want closed pool error")
+	}
+	if err := db.ResetUserPassword(ctx, "usr_closed", "Password123!"); err == nil {
+		t.Fatal("ResetUserPassword error=nil, want closed pool error")
+	}
+	if _, err := db.UpdateOwnAccount(ctx, "usr_closed", &nextEmail, &nextName); err == nil {
+		t.Fatal("UpdateOwnAccount error=nil, want closed pool error")
+	}
+	if err := db.ChangeOwnPassword(ctx, "usr_closed", "Password123!", "Changed123!", ""); err == nil {
+		t.Fatal("ChangeOwnPassword error=nil, want closed pool error")
+	}
+	if err := db.CreateProject(ctx, database.Project{ID: "prj_closed"}); err == nil {
+		t.Fatal("CreateProject error=nil, want closed pool error")
+	}
+	if err := db.UpdateProjectColor(ctx, "prj_closed", "blue"); err == nil {
+		t.Fatal("UpdateProjectColor error=nil, want closed pool error")
+	}
+	if err := db.ImportProjects(ctx, []database.Project{{ID: "prj_closed"}}); err == nil {
+		t.Fatal("ImportProjects error=nil, want closed pool error")
+	}
+	if err := db.UpdateProjectStatus(ctx, "prj_closed", "archived"); err == nil {
+		t.Fatal("UpdateProjectStatus error=nil, want closed pool error")
+	}
+	if err := db.TransferProjectOwner(ctx, "prj_closed", "usr_new", "user:usr_new", "usr_old", "user:usr_old", "user:actor", false); err == nil {
+		t.Fatal("TransferProjectOwner error=nil, want closed pool error")
+	}
+	if err := db.UpdateProjectHead(ctx, "prj_closed", "cmt_closed", 2); err == nil {
+		t.Fatal("UpdateProjectHead error=nil, want closed pool error")
+	}
+	if project, err := db.ProjectByID(ctx, "prj_closed"); err == nil {
+		t.Fatalf("ProjectByID project=%#v err=nil, want closed pool error", project)
+	}
+	if _, err := db.ListAllVisibleProjects(ctx, "usr_closed", "user:usr_closed", false); err == nil {
+		t.Fatal("ListAllVisibleProjects error=nil, want closed pool error")
+	}
+	if _, err := db.ListVisibleProjects(ctx, "usr_closed", "user:usr_closed", false, 10, nil); err == nil {
+		t.Fatal("ListVisibleProjects error=nil, want closed pool error")
+	}
+	if err := db.IncrementFileCount(ctx, "prj_closed"); err == nil {
+		t.Fatal("IncrementFileCount error=nil, want closed pool error")
+	}
+	if err := db.AddSearchReindexJob(ctx, "prj_closed", "closed", "closed pool"); err == nil {
+		t.Fatal("AddSearchReindexJob error=nil, want closed pool error")
+	}
+	if err := db.AddAudit(ctx, "prj_closed", "user:actor", "usr_actor", "closed", "", ""); err == nil {
+		t.Fatal("AddAudit error=nil, want closed pool error")
+	}
+}
+
 func assertRefreshCount(t *testing.T, db *database.DB, userID string, want int) {
 	t.Helper()
 	var count int

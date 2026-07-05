@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/redisstore"
@@ -190,4 +191,126 @@ func TestAuthServiceRejectsExpiredDisabledAndStoreErrorSessions(t *testing.T) {
 	if _, ok, err := svc.ActorForAccess(ctx, session.AccessToken); !errors.Is(err, cacheErr) || ok {
 		t.Fatalf("actor redis error ok=%v err=%v, want cache error", ok, err)
 	}
+}
+
+func TestAuthServiceCleansAccessTokenWhenRefreshPersistenceFails(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	redis := &callbackRedis{MemoryStore: redisstore.NewMemoryStore()}
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+	db.Close()
+
+	if _, err := svc.IssueSession(ctx, "usr_missing"); err == nil {
+		t.Fatal("IssueSession error=nil, want refresh token persistence failure")
+	}
+	if len(redis.deletedAccess) != 1 {
+		t.Fatalf("deleted access hashes=%#v, want one cleanup", redis.deletedAccess)
+	}
+	if _, err := redis.GetAccessToken(ctx, redis.deletedAccess[0]); !errors.Is(err, redisstore.ErrCacheMiss) {
+		t.Fatalf("cleaned access token err=%v, want ErrCacheMiss", err)
+	}
+}
+
+func TestAuthServiceCleansRotatedAccessTokenWhenRotationPersistenceFails(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "rotate-cleanup@example.com",
+		Password:    "RotateCleanup123!",
+		DisplayName: "Rotate Cleanup",
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	redis := &callbackRedis{MemoryStore: redisstore.NewMemoryStore()}
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+	session, err := svc.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("issue session: %v", err)
+	}
+	redis.afterSetAccess = db.Close
+
+	if _, _, err := svc.RotateRefresh(ctx, session.RefreshToken); err == nil {
+		t.Fatal("RotateRefresh error=nil, want persistence failure")
+	}
+	if len(redis.deletedAccess) != 1 {
+		t.Fatalf("deleted access hashes=%#v, want rotated access cleanup", redis.deletedAccess)
+	}
+	if _, err := redis.GetAccessToken(ctx, redis.deletedAccess[0]); !errors.Is(err, redisstore.ErrCacheMiss) {
+		t.Fatalf("rotated access token err=%v, want ErrCacheMiss", err)
+	}
+}
+
+func TestAuthServiceRejectsMissingRefreshAndPropagatesCacheSetFailures(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "cache-set@example.com",
+		Password:    "CacheSet123!",
+		DisplayName: "Cache Set",
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	cacheErr := errors.New("auth user cache write failed")
+	redis := &callbackRedis{MemoryStore: redisstore.NewMemoryStore(), setAuthErr: cacheErr}
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+
+	if _, ok, err := svc.ActorForAccess(ctx, ""); err != nil || ok {
+		t.Fatalf("empty access actor ok=%v err=%v, want unauthenticated nil error", ok, err)
+	}
+	if _, _, err := svc.RotateRefresh(ctx, "missing-refresh"); !errors.Is(err, auth.ErrInvalidRefresh) {
+		t.Fatalf("missing refresh error=%v, want ErrInvalidRefresh", err)
+	}
+	session, err := svc.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("issue session: %v", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, session.AccessToken); !errors.Is(err, cacheErr) || ok {
+		t.Fatalf("actor cache set failure ok=%v err=%v, want cache error", ok, err)
+	}
+}
+
+func TestAuthServicePropagatesDatabaseErrors(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redisstore.NewMemoryStore()}
+	db.Close()
+
+	if _, _, err := svc.Login(ctx, "closed@example.com", "Password123!"); err == nil {
+		t.Fatal("Login error=nil, want database error")
+	}
+	if _, _, err := svc.RotateRefresh(ctx, "closed-refresh"); err == nil {
+		t.Fatal("RotateRefresh error=nil, want database error")
+	}
+}
+
+type callbackRedis struct {
+	*redisstore.MemoryStore
+	afterSetAccess func()
+	setAuthErr     error
+	deletedAccess  []string
+}
+
+func (r *callbackRedis) SetAccessToken(ctx context.Context, token redisstore.AccessToken, ttl time.Duration) error {
+	if err := r.MemoryStore.SetAccessToken(ctx, token, ttl); err != nil {
+		return err
+	}
+	if r.afterSetAccess != nil {
+		r.afterSetAccess()
+		r.afterSetAccess = nil
+	}
+	return nil
+}
+
+func (r *callbackRedis) DeleteAccessToken(ctx context.Context, tokenHash string) error {
+	r.deletedAccess = append(r.deletedAccess, tokenHash)
+	return r.MemoryStore.DeleteAccessToken(ctx, tokenHash)
+}
+
+func (r *callbackRedis) SetAuthUser(ctx context.Context, user redisstore.AuthUser, ttl time.Duration) error {
+	if r.setAuthErr != nil {
+		return r.setAuthErr
+	}
+	return r.MemoryStore.SetAuthUser(ctx, user, ttl)
 }

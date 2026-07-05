@@ -66,6 +66,33 @@ func (r *Router) createProject(w http.ResponseWriter, req *http.Request, actor p
 	util.JSON(w, http.StatusCreated, project)
 }
 
+func (r *Router) updateProject(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
+	// Pointer fields so we can tell "absent" from "set to empty" — color=""
+	// is a meaningful value (reset to auto).
+	var input struct {
+		Color *string `json:"color"`
+	}
+	if err := util.DecodeJSON(req, &input); err != nil {
+		util.Error(w, err)
+		return
+	}
+	projectID := req.PathValue("project_id")
+	if input.Color != nil {
+		if err := r.projects.SetProjectColor(req.Context(), actor, projectID, *input.Color); err != nil {
+			util.Error(w, err)
+			return
+		}
+	}
+	// Return the refreshed project so the SPA can update its cached copy.
+	project, err := r.projects.Project(req.Context(), actor, projectID)
+	if err != nil {
+		util.Error(w, err)
+		return
+	}
+	project.OwnerAvatarURL = r.avatarURL(req, project.OwnerUserID, project.OwnerAvatarPath)
+	util.JSON(w, http.StatusOK, project)
+}
+
 func (r *Router) updateProjectStatus(w http.ResponseWriter, req *http.Request, actor permission.Actor) {
 	var input struct {
 		Status string `json:"status"`

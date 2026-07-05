@@ -158,6 +158,41 @@ func (s Service) SetProjectStatus(ctx context.Context, actor permission.Actor, p
 	return nil
 }
 
+// validProjectColors are the palette keys the card accent bar accepts. Empty
+// string is also allowed and means "auto" (frontend derives from the id).
+// Keep in sync with the frontend palette in util/projectColor.ts.
+var validProjectColors = map[string]bool{
+	"blue": true, "green": true, "orange": true, "pink": true,
+	"violet": true, "teal": true, "amber": true, "indigo": true,
+}
+
+// SetProjectColor updates the card accent color. Uses the same edit gate as
+// other project metadata (.update.owned for the owner, .update.any for admin).
+func (s Service) SetProjectColor(ctx context.Context, actor permission.Actor, projectID, color string) error {
+	if color != "" && !validProjectColors[color] {
+		return util.HTTPError{Status: http.StatusBadRequest, Detail: "invalid color"}
+	}
+	project, err := s.Project(ctx, actor, projectID)
+	if err != nil {
+		return err
+	}
+	if !s.canUpdateProject(actor, project) {
+		return permission.ErrForbidden
+	}
+	if err := s.DB.UpdateProjectColor(ctx, projectID, color); err != nil {
+		return err
+	}
+	_ = s.DB.AddAudit(ctx, projectID, actor.SubjectID, actor.UserID, "project.color", projectID, color)
+	return nil
+}
+
+func (s Service) canUpdateProject(actor permission.Actor, project database.Project) bool {
+	if actor.Has("project.update.any") {
+		return true
+	}
+	return project.OwnerUserID == actor.UserID && actor.Has("project.update.owned")
+}
+
 func (s Service) canArchive(actor permission.Actor, project database.Project) bool {
 	if actor.Has("project.archive.any") {
 		return true

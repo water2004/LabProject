@@ -28,15 +28,23 @@
           <p v-if="project?.description" class="mt-2 text-sm text-[var(--color-text-secondary)]">{{ project.description }}</p>
         </div>
         <div v-if="tab === 'document'" class="flex items-center gap-2 shrink-0">
-          <el-dropdown v-if="canArchiveProject || canTransferOwner" trigger="click" @command="onProjectCommand">
+          <el-dropdown v-if="canEditProjectMeta || canArchiveProject || canTransferOwner" trigger="click" @command="onProjectCommand">
             <el-button plain>
               <el-icon><More /></el-icon>
             </el-button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item
+                  v-if="canEditProjectMeta"
+                  command="color"
+                >
+                  <el-icon><Brush /></el-icon>
+                  <span>更换颜色</span>
+                </el-dropdown-item>
+                <el-dropdown-item
                   v-if="canTransferOwner"
                   command="transfer"
+                  :divided="canEditProjectMeta"
                   :disabled="project?.status === 'archived'"
                 >
                   <el-icon><Switch /></el-icon>
@@ -451,6 +459,37 @@
       </template>
     </el-dialog>
 
+    <!-- Color picker dialog -->
+    <el-dialog v-model="colorDialog" title="卡片颜色" width="400px">
+      <p class="text-sm text-[var(--color-text-secondary)] mb-4">选择项目卡片顶部的强调色条</p>
+      <div class="grid grid-cols-4 gap-3">
+        <button
+          v-for="opt in PROJECT_COLORS"
+          :key="opt.key"
+          type="button"
+          class="group flex flex-col items-center gap-2 rounded-lg p-2 transition-colors"
+          :class="pickedColor === opt.key ? 'bg-[var(--color-accent-subtle)]' : 'hover:bg-[var(--color-surface-hover)]'"
+          @click="pickedColor = opt.key"
+        >
+          <span class="h-8 w-full rounded-md" :style="{ background: opt.gradient }" />
+          <span class="text-xs" :class="pickedColor === opt.key ? 'text-[var(--color-accent)] font-medium' : 'text-[var(--color-text-secondary)]'">
+            {{ opt.label }}
+          </span>
+        </button>
+      </div>
+      <button
+        type="button"
+        class="mt-4 text-xs text-[var(--color-text-tertiary)] hover:text-[var(--color-text)]"
+        @click="pickedColor = ''"
+      >
+        恢复自动配色
+      </button>
+      <template #footer>
+        <el-button @click="colorDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingColor" @click="saveColor">保存</el-button>
+      </template>
+    </el-dialog>
+
     <!-- File preview -->
     <FilePreview :file="previewFileRecord" :project-id="projectId" @close="previewFileRecord = null" />
   </AppShell>
@@ -462,7 +501,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, type UploadFile } from 'element-plus'
 import {
   ArrowLeft, Check, Close, Upload, Plus, Delete, View, InfoFilled, Box, FolderOpened,
-  EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document, Switch,
+  EditPen, MagicStick, List, ChatDotRound, Link, Picture, More, Files, Document, Switch, Brush,
 } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
 import PageTabs from '@/components/layout/PageTabs.vue'
@@ -474,10 +513,11 @@ import { renderMarkdown } from '@/markdown'
 import {
   addMember, commitDocument, discardDraft, getCommitDiff, getDocument, getDraft, getProject,
   listCommits, listFiles, listMembers, revokeMember, rollbackCommit, saveDraft, transferProjectOwner,
-  updateMember, updateProjectStatus, uploadFile,
+  updateMember, updateProjectColor, updateProjectStatus, uploadFile,
   type Commit, type Project, type ProjectFile, type ProjectMember, type UserSummary,
 } from '@/api'
 import { useSession } from '@/session'
+import { PROJECT_COLORS } from '@/util/projectColor'
 
 const route = useRoute()
 const projectId = computed(() => route.params.projectId as string)
@@ -521,6 +561,11 @@ const transferPickedUser = ref<UserSummary | null>(null)
 const transferKeepAsEditor = ref(true)
 const transferring = ref(false)
 
+// Color-picker dialog state.
+const colorDialog = ref(false)
+const pickedColor = ref('')
+const savingColor = ref(false)
+
 const session = useSession()
 const currentUserId = computed(() => session.currentUser.value?.id ?? '')
 const editorRef = ref<HTMLTextAreaElement | null>(null)
@@ -548,6 +593,12 @@ const canEditDocument = computed(() => {
 const canUploadFile = computed(() => canEditDocument.value)
 const canArchiveProject = computed(() => {
   const level = project.value?.my_access_level
+  return level === 'owner' || level === 'admin'
+})
+// Editable metadata (color etc.) — owner or admin, and not while archived.
+const canEditProjectMeta = computed(() => {
+  if (!project.value || project.value.status === 'archived') return false
+  const level = project.value.my_access_level
   return level === 'owner' || level === 'admin'
 })
 // Owner + admin can grant/revoke/change; editors and viewers can only see the list.
@@ -969,6 +1020,11 @@ async function onProjectCommand(cmd: string) {
     openTransferDialog()
     return
   }
+  if (cmd === 'color') {
+    pickedColor.value = project.value.color ?? ''
+    colorDialog.value = true
+    return
+  }
   const nextStatus = cmd === 'archive' ? 'archived' : cmd === 'unarchive' ? 'active' : ''
   if (!nextStatus) return
   try {
@@ -987,6 +1043,21 @@ async function onProjectCommand(cmd: string) {
 function openTransferDialog() {
   resetTransferForm()
   transferDialog.value = true
+}
+
+async function saveColor() {
+  if (!project.value) return
+  savingColor.value = true
+  try {
+    const updated = await updateProjectColor(project.value.id, pickedColor.value)
+    project.value = updated
+    colorDialog.value = false
+    ElMessage.success('颜色已更新')
+  } catch {
+    ElMessage.error('更新失败')
+  } finally {
+    savingColor.value = false
+  }
 }
 
 function resetTransferForm() {

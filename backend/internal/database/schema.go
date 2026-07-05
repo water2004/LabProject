@@ -72,6 +72,9 @@ func (db *DB) Migrate(ctx context.Context) error {
 			updated_at BIGINT NOT NULL,
 			archived_at BIGINT
 		)`,
+		// color is a palette key (e.g. "blue") chosen by the owner for the card
+		// accent bar. Empty means "auto" — the frontend derives one from the id.
+		`ALTER TABLE projects ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT ''`,
 		`CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_projects_status_updated ON projects(status, updated_at DESC)`,
 		`CREATE TABLE IF NOT EXISTS project_members (

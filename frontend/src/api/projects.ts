@@ -44,6 +44,11 @@ export async function updateProjectStatus(projectId: string, status: 'active' | 
   return api.patch(`/projects/${projectId}/status`, { status })
 }
 
+export async function updateProjectColor(projectId: string, color: string): Promise<Project> {
+  const res = await api.patch<Project>(`/projects/${projectId}`, { color })
+  return res.data
+}
+
 export async function getDocument(projectId: string) {
   const res = await api.get<Commit>(`/projects/${projectId}/document`)
   return res.data

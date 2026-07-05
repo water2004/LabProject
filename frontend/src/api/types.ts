@@ -18,6 +18,7 @@ export interface Project {
   owner_subject_id: string
   owner_display_name: string
   owner_avatar_url?: string
+  color?: string
   status: string
   my_access_level: string
   head_commit_id: string

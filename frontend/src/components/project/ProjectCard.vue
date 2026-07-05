@@ -49,26 +49,12 @@ import { computed } from 'vue'
 import { Document, Folder, UserFilled } from '@element-plus/icons-vue'
 import Avatar from '@/components/common/Avatar.vue'
 import type { Project } from '@/api'
+import { projectGradient } from '@/util/projectColor'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ open: [Project] }>()
 
-const ACCENT_COLORS = [
-  'linear-gradient(90deg, #0070f3, #7c3aed)',
-  'linear-gradient(90deg, #10b981, #06b6d4)',
-  'linear-gradient(90deg, #f59e0b, #ef4444)',
-  'linear-gradient(90deg, #ec4899, #a855f7)',
-  'linear-gradient(90deg, #8b5cf6, #3b82f6)',
-  'linear-gradient(90deg, #14b8a6, #22c55e)',
-  'linear-gradient(90deg, #f97316, #eab308)',
-  'linear-gradient(90deg, #6366f1, #06b6d4)',
-]
-
-const accent = computed(() => {
-  let hash = 0
-  for (const ch of props.project.id) hash = (hash * 31 + ch.charCodeAt(0)) | 0
-  return ACCENT_COLORS[Math.abs(hash) % ACCENT_COLORS.length]
-})
+const accent = computed(() => projectGradient(props.project.color, props.project.id))
 
 const accessLabel = computed(() => {
   const map: Record<string, string> = { owner: '我负责', editor: '可编辑', viewer: '只读', admin: '管理员' }

@@ -9,6 +9,7 @@ type Project struct {
 	OwnerDisplayName string `json:"owner_display_name"`
 	OwnerAvatarPath  string `json:"-"`
 	OwnerAvatarURL   string `json:"owner_avatar_url"`
+	Color            string `json:"color"`
 	Status           string `json:"status"`
 	StorageKey       string `json:"-"`
 	SQLitePath       string `json:"-"`

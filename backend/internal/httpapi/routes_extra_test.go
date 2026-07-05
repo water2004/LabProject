@@ -182,6 +182,76 @@ func TestUserDirectoryAvatarAndAdminRoutes(t *testing.T) {
 	loginViaAPI(t, resetClient, server.URL, "avatar.leader@example.com", "ResetLeader123!")
 }
 
+func TestHTTPRouteValidationAndErrorBranches(t *testing.T) {
+	_, handler, _ := testutil.NewTestHandler(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	transport := server.Client().Transport
+
+	anonymous := newTestClient(t, transport)
+	expectJSONDetailT(t, anonymous, http.MethodGet, server.URL+"/v1/users/me", nil, http.StatusUnauthorized, "authentication required")
+	expectJSONDetailT(t, anonymous, http.MethodPost, server.URL+"/v1/auth/refresh", nil, http.StatusUnauthorized, "authentication required")
+	expectRawStatusT(t, anonymous, http.MethodPost, server.URL+"/v1/auth/login", "{", http.StatusBadRequest)
+
+	admin := newTestClient(t, transport)
+	setupAdminViaAPI(t, admin, server.URL, "Validation Admin", "validation.admin@example.com", "ValidationAdmin123!")
+	leader := createLeaderViaAPI(t, admin, server.URL, "Validation Leader", "validation.leader@example.com")
+	expectJSONDetailT(t, admin, http.MethodPost, server.URL+"/v1/admin/users", map[string]string{
+		"display_name": "Duplicate",
+		"email":        "validation.leader@example.com",
+		"password":     "Leader123!",
+	}, http.StatusConflict, "email already exists")
+	expectJSONDetailT(t, admin, http.MethodGet, server.URL+"/v1/admin/users?cursor=not-a-cursor", nil, http.StatusBadRequest, "invalid cursor")
+	expectJSONDetailT(t, admin, http.MethodPatch, server.URL+"/v1/admin/users/"+leader.ID, map[string]string{"status": "deleted"}, http.StatusBadRequest, "invalid user status")
+	var me apiUser
+	getJSONT(t, admin, server.URL+"/v1/users/me", http.StatusOK, &me)
+	expectJSONDetailT(t, admin, http.MethodPatch, server.URL+"/v1/admin/users/"+me.ID, map[string]string{"status": "disabled"}, http.StatusBadRequest, "cannot disable current user")
+	expectJSONDetailT(t, admin, http.MethodPost, server.URL+"/v1/admin/users/"+me.ID+"/password", map[string]string{"password": "Nope12345!"}, http.StatusBadRequest, "use self password change")
+	expectRawMultipartStatusT(t, admin, http.MethodPost, server.URL+"/v1/admin/backups/import", "bad multipart", http.StatusBadRequest)
+	expectRawStatusT(t, admin, http.MethodPost, server.URL+"/v1/admin/backups/import", "", http.StatusBadRequest)
+
+	leaderClient := newTestClient(t, transport)
+	loginViaAPI(t, leaderClient, server.URL, "validation.leader@example.com", "Leader123!")
+	expectJSONDetailT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects", map[string]string{
+		"name": "   ",
+	}, http.StatusBadRequest, "project name required")
+	expectRawStatusT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects", "{", http.StatusBadRequest)
+
+	var created apiProject
+	postJSONT(t, leaderClient, server.URL+"/v1/projects", map[string]string{
+		"name":             "Validation Project",
+		"initial_markdown": "# Validation\nalpha\n",
+	}, http.StatusCreated, &created)
+	expectJSONDetailT(t, leaderClient, http.MethodGet, server.URL+"/v1/projects?cursor=broken", nil, http.StatusBadRequest, "invalid cursor")
+	expectRawStatusT(t, leaderClient, http.MethodPatch, server.URL+"/v1/projects/"+created.ID, "{", http.StatusBadRequest)
+	expectJSONDetailT(t, leaderClient, http.MethodPatch, server.URL+"/v1/projects/"+created.ID, map[string]string{"color": "wrong"}, http.StatusBadRequest, "invalid color")
+	expectRawStatusT(t, leaderClient, http.MethodPatch, server.URL+"/v1/projects/"+created.ID+"/status", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, leaderClient, http.MethodPatch, server.URL+"/v1/projects/"+created.ID+"/status", map[string]string{"status": "deleted"}, http.StatusBadRequest, "status must be 'active' or 'archived'")
+	expectRawStatusT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/transfer", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/transfer", map[string]string{}, http.StatusBadRequest, "new_owner_user_id required")
+
+	var initial apiCommit
+	getJSONT(t, leaderClient, server.URL+"/v1/projects/"+created.ID+"/document", http.StatusOK, &initial)
+	expectRawStatusT(t, leaderClient, http.MethodPut, server.URL+"/v1/projects/"+created.ID+"/draft", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, leaderClient, http.MethodPut, server.URL+"/v1/projects/"+created.ID+"/draft", map[string]string{
+		"content_markdown": "# Missing base\n",
+	}, http.StatusBadRequest, "base_commit_id required")
+	expectRawStatusT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/commits", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, leaderClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/commits?cursor=broken", nil, http.StatusBadRequest, "invalid cursor")
+	expectJSONDetailT(t, leaderClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/commits/cmt_missing", nil, http.StatusNotFound, "commit not found")
+	expectJSONDetailT(t, leaderClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/commits/cmt_missing/diff", nil, http.StatusInternalServerError, "internal server error")
+	expectRawStatusT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/commits/"+initial.ID+"/rollback", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, leaderClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/files?cursor=broken", nil, http.StatusBadRequest, "invalid cursor")
+	expectRawMultipartStatusT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/files", "bad multipart", http.StatusBadRequest)
+	doMultipartUpload(t, leaderClient, server.URL+"/v1/projects/"+created.ID+"/files", "wrong", "missing.txt", []byte("no file field"), http.StatusBadRequest, nil)
+	expectRawStatusT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/members", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/members", map[string]string{
+		"user_id":      leader.ID,
+		"access_level": "owner",
+	}, http.StatusBadRequest, "access_level must be viewer or editor")
+	expectRawStatusT(t, leaderClient, http.MethodPatch, server.URL+"/v1/projects/"+created.ID+"/members/user:"+leader.ID, "{", http.StatusBadRequest)
+}
+
 type apiUserWithAvatar struct {
 	apiUser
 	AvatarURL string `json:"avatar_url"`
@@ -213,6 +283,28 @@ func doRequestDownload(t *testing.T, c *testClient, method, urlStr string, wantS
 		t.Fatalf("%s %s status=%d, want=%d body=%s", method, req.URL.Path, res.StatusCode, wantStatus, string(data))
 	}
 	return data
+}
+
+func expectRawStatusT(t *testing.T, c *testClient, method, urlStr, body string, wantStatus int) {
+	t.Helper()
+	req, err := c.newRequest(method, urlStr, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.doJSON(t, req, wantStatus, nil)
+}
+
+func expectRawMultipartStatusT(t *testing.T, c *testClient, method, urlStr, body string, wantStatus int) {
+	t.Helper()
+	req, err := http.NewRequest(method, urlStr, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=missing")
+	if c.accessToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.accessToken)
+	}
+	c.doJSON(t, req, wantStatus, nil)
 }
 
 func pngBytesHTTP(t *testing.T) []byte {

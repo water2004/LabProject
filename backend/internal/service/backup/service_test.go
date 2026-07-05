@@ -148,6 +148,99 @@ func TestBackupImportRejectsInvalidZipWithoutDatabasePollution(t *testing.T) {
 	assertProjectCount(t, db, 0)
 }
 
+func TestBackupImportRejectsInvalidManifestIDsDuplicatesExistingAndMissingFiles(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	admin := createBackupAdmin(t, db)
+	svc := backup.Service{DB: db, StorageDir: cfg.StorageDir}
+	project := database.Project{
+		ID:             "prj_import_guard",
+		Name:           "Import Guard",
+		OwnerUserID:    admin.ID,
+		OwnerSubjectID: "user:" + admin.ID,
+		Status:         "active",
+		StorageKey:     "prj_import_guard",
+		HeadCommitID:   "cmt_1",
+		HeadCommitNo:   1,
+		CreatedAt:      100,
+		UpdatedAt:      100,
+	}
+
+	_, err := svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
+		"manifest.json":          map[string]any{"format": "wrong", "format_version": 1},
+		"database/projects.json": []database.Project{},
+	})))
+	assertHTTPError(t, err, http.StatusBadRequest, "invalid backup manifest")
+
+	invalidID := project
+	invalidID.ID = "../escape"
+	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
+		"manifest.json":          map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json": []database.Project{invalidID},
+	})))
+	assertHTTPError(t, err, http.StatusBadRequest, "invalid project id in backup")
+
+	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
+		"manifest.json":          map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json": []database.Project{project, project},
+	})))
+	assertHTTPError(t, err, http.StatusConflict, "duplicate project id in backup")
+
+	if err := db.ImportProjects(ctx, []database.Project{project}); err != nil {
+		t.Fatalf("seed existing project: %v", err)
+	}
+	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
+		"manifest.json":          map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json": []database.Project{project},
+	})))
+	assertHTTPError(t, err, http.StatusConflict, "project already exists")
+	if _, err := db.Pool().Exec(ctx, `DELETE FROM projects WHERE id=$1`, project.ID); err != nil {
+		t.Fatalf("delete existing project seed: %v", err)
+	}
+
+	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
+		"manifest.json":          map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json": []database.Project{project},
+	})))
+	assertHTTPError(t, err, http.StatusBadRequest, "project files missing from backup")
+	assertProjectCount(t, db, 0)
+}
+
+func TestBackupExportProjectWithoutWorkspaceStillWritesDatabaseMetadata(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createBackupAdmin(t, db)
+	svc := backup.Service{DB: db, StorageDir: cfg.StorageDir}
+	project := database.Project{
+		ID:             "prj_metadata_only",
+		Name:           "Metadata Only",
+		OwnerUserID:    owner.ID,
+		OwnerSubjectID: "user:" + owner.ID,
+		Status:         "active",
+		StorageKey:     "prj_metadata_only",
+		HeadCommitID:   "cmt_1",
+		HeadCommitNo:   1,
+		CreatedAt:      100,
+		UpdatedAt:      100,
+	}
+	if err := db.ImportProjects(ctx, []database.Project{project}); err != nil {
+		t.Fatalf("seed metadata-only project: %v", err)
+	}
+
+	path, _, err := svc.ExportProject(ctx, actorForBackup(owner), project.ID)
+	if err != nil {
+		t.Fatalf("export metadata-only project: %v", err)
+	}
+	data := readFile(t, path)
+	assertZipContainsExact(t, data, "manifest.json", "database/projects.json")
+	entries := zipEntryNames(t, data)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry, "projects/"+project.ID+"/") {
+			t.Fatalf("metadata-only export unexpectedly included project files: %#v", entries)
+		}
+	}
+}
+
 func TestBackupImportRejectsTraversalProjectFilesBeforeUpsert(t *testing.T) {
 	ctx := context.Background()
 	db, cfg := testutil.NewTestDB(t)
@@ -350,4 +443,17 @@ func assertZipContainsExact(t *testing.T, data []byte, names ...string) {
 			t.Fatalf("zip missing %q; entries=%#v", name, seen)
 		}
 	}
+}
+
+func zipEntryNames(t *testing.T, data []byte) []string {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	names := make([]string, 0, len(reader.File))
+	for _, file := range reader.File {
+		names = append(names, filepath.ToSlash(file.Name))
+	}
+	return names
 }

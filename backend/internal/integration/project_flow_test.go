@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,7 +18,7 @@ import (
 )
 
 func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *testing.T) {
-	db, handler, _ := testutil.NewTestHandler(t)
+	db, handler, cfg := testutil.NewTestHandler(t)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	transport := server.Client().Transport
@@ -187,6 +189,9 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 
 	if _, err := db.Pool().Exec(context.Background(), `DELETE FROM projects WHERE id=$1`, created.ID); err != nil {
 		t.Fatalf("delete project before import: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(cfg.StorageDir, "projects", created.ID)); err != nil {
+		t.Fatalf("remove project files before import: %v", err)
 	}
 	if project, err := db.ProjectByID(context.Background(), created.ID); err != nil || project != nil {
 		t.Fatalf("project after delete got=%#v err=%v, want nil", project, err)

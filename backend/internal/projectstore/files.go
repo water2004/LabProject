@@ -14,6 +14,11 @@ func (s *Store) AddFile(ctx context.Context, file FileRecord) error {
 	return err
 }
 
+func (s *Store) RemoveFile(ctx context.Context, fileID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM files WHERE id=?`, fileID)
+	return err
+}
+
 // FileCursor identifies a file in the paginated list. Ordering is
 // (created_at DESC, id DESC).
 type FileCursor struct {

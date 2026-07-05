@@ -29,32 +29,28 @@ func (db *DB) UpdateProjectColor(ctx context.Context, projectID, color string) e
 	return err
 }
 
-func (db *DB) UpsertImportedProject(ctx context.Context, project Project) error {
-	_, err := db.pool.Exec(ctx, `
-		INSERT INTO projects (
-			id,name,description,owner_user_id,owner_subject_id,status,color,storage_key,sqlite_path,
-			head_commit_id,head_commit_no,file_count,member_count,created_at,updated_at,archived_at
-		)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,0))
-		ON CONFLICT(id) DO UPDATE
-		SET name=EXCLUDED.name,
-		    description=EXCLUDED.description,
-		    owner_user_id=EXCLUDED.owner_user_id,
-		    owner_subject_id=EXCLUDED.owner_subject_id,
-		    status=EXCLUDED.status,
-		    color=EXCLUDED.color,
-		    storage_key=EXCLUDED.storage_key,
-		    sqlite_path=EXCLUDED.sqlite_path,
-		    head_commit_id=EXCLUDED.head_commit_id,
-		    head_commit_no=EXCLUDED.head_commit_no,
-		    file_count=EXCLUDED.file_count,
-		    member_count=EXCLUDED.member_count,
-		    updated_at=EXCLUDED.updated_at,
-		    archived_at=EXCLUDED.archived_at
-	`, project.ID, project.Name, project.Description, project.OwnerUserID, project.OwnerSubjectID, project.Status,
-		project.Color, project.StorageKey, project.SQLitePath, project.HeadCommitID, project.HeadCommitNo, project.FileCount,
-		project.MemberCount, project.CreatedAt, project.UpdatedAt, int64(0))
-	return err
+func (db *DB) ImportProjects(ctx context.Context, projects []Project) error {
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	for _, project := range projects {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO projects (
+				id,name,description,owner_user_id,owner_subject_id,status,color,storage_key,sqlite_path,
+				head_commit_id,head_commit_no,file_count,member_count,created_at,updated_at
+			)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		`, project.ID, project.Name, project.Description, project.OwnerUserID, project.OwnerSubjectID, project.Status,
+			project.Color, project.StorageKey, project.SQLitePath, project.HeadCommitID, project.HeadCommitNo,
+			project.FileCount, project.MemberCount, project.CreatedAt, project.UpdatedAt)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // UpdateProjectStatus flips between 'active' and 'archived', maintaining the

@@ -31,6 +31,12 @@ func (s Service) CreateProject(ctx context.Context, actor permission.Actor, inpu
 	projectID := util.NewID("prj")
 	projectDir := filepath.Join(s.StorageDir, "projects", projectID)
 	sqlitePath := filepath.Join(projectDir, "project.sqlite")
+	created := false
+	defer func() {
+		if !created {
+			_ = os.RemoveAll(projectDir)
+		}
+	}()
 	if err := os.MkdirAll(filepath.Join(projectDir, "files"), 0o755); err != nil {
 		return database.Project{}, err
 	}
@@ -38,13 +44,16 @@ func (s Service) CreateProject(ctx context.Context, actor permission.Actor, inpu
 	if err != nil {
 		return database.Project{}, err
 	}
-	defer store.Close()
 	initial := input.InitialMarkdown
 	if strings.TrimSpace(initial) == "" {
 		initial = "# " + name + "\n"
 	}
 	commit, err := store.InitProject(ctx, projectID, initial, actor.SubjectID, actor.UserID)
 	if err != nil {
+		_ = store.Close()
+		return database.Project{}, err
+	}
+	if err := store.Close(); err != nil {
 		return database.Project{}, err
 	}
 	now := database.NowMS()
@@ -66,6 +75,7 @@ func (s Service) CreateProject(ctx context.Context, actor permission.Actor, inpu
 	if err := s.DB.CreateProject(ctx, project); err != nil {
 		return database.Project{}, err
 	}
+	created = true
 	s.indexProject(ctx, project, commit.ContentMarkdown)
 	_ = s.DB.AddAudit(ctx, project.ID, actor.SubjectID, actor.UserID, "project.create", project.ID, name)
 	return project, nil

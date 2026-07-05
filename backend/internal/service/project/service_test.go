@@ -3,10 +3,15 @@ package project_test
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
+	"labproject/backend/internal/projectstore"
 	"labproject/backend/internal/service/project"
 	"labproject/backend/internal/testutil"
 	"labproject/backend/internal/util"
@@ -157,6 +162,104 @@ func TestProjectServiceTransferOwnerReassignsAndOptionallyKeepsOldOwnerAsEditor(
 	if back.MyAccessLevel != "owner" || back.MemberCount != 0 {
 		t.Fatalf("after re-transfer without keep: %#v", back)
 	}
+}
+
+func TestCreateProjectCleansStorageWhenPostgresCreateFails(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createProjectTestUser(t, db, "create-cleanup-owner@example.com")
+	db.Close()
+
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir}
+	_, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Will Roll Back",
+		Description:     "db is closed before postgres create",
+		InitialMarkdown: "# Cleanup\n",
+	})
+	if err == nil {
+		t.Fatal("CreateProject error=nil, want postgres create failure")
+	}
+
+	projectRoot := filepath.Join(cfg.StorageDir, "projects")
+	entries, readErr := os.ReadDir(projectRoot)
+	if os.IsNotExist(readErr) {
+		return
+	}
+	if readErr != nil {
+		t.Fatalf("read project root after failed create: %v", readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("project storage entries after failed create=%v, want empty", entryNames(entries))
+	}
+}
+
+func TestUploadFileRollsBackSQLiteAndDiskWhenPostgresCountFails(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createProjectTestUser(t, db, "upload-cleanup-owner@example.com")
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir}
+	created, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Upload Cleanup",
+		Description:     "cleanup test",
+		InitialMarkdown: "# Upload Cleanup\n",
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+
+	reader := &closeOnEOFReader{
+		reader: strings.NewReader("payload that reaches sqlite before postgres fails"),
+		close:  db.Close,
+	}
+	_, err = svc.UploadFile(ctx, actorFor(owner), created.ID, "report.txt", "text/plain", reader)
+	if err == nil {
+		t.Fatal("UploadFile error=nil, want postgres count failure")
+	}
+
+	filesRoot := filepath.Join(cfg.StorageDir, "projects", created.ID, "files")
+	entries, readErr := os.ReadDir(filesRoot)
+	if readErr != nil {
+		t.Fatalf("read files root after failed upload: %v", readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("file entries after failed upload=%v, want empty", entryNames(entries))
+	}
+
+	store, err := projectstore.Open(created.SQLitePath)
+	if err != nil {
+		t.Fatalf("open project sqlite after failed upload: %v", err)
+	}
+	defer store.Close()
+	files, err := store.ListFiles(ctx, 10, nil)
+	if err != nil {
+		t.Fatalf("list sqlite files after failed upload: %v", err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("sqlite files after failed upload=%#v, want empty", files)
+	}
+}
+
+type closeOnEOFReader struct {
+	reader *strings.Reader
+	close  func()
+	closed bool
+}
+
+func (r *closeOnEOFReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if errors.Is(err, io.EOF) && !r.closed {
+		r.closed = true
+		r.close()
+	}
+	return n, err
+}
+
+func entryNames(entries []os.DirEntry) []string {
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
 }
 
 func createProjectTestUser(t *testing.T, db *database.DB, email string) database.User {

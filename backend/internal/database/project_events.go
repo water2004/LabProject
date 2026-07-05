@@ -2,17 +2,24 @@ package database
 
 import (
 	"context"
+	"errors"
 
 	"labproject/backend/internal/util"
 )
 
 func (db *DB) IncrementFileCount(ctx context.Context, projectID string) error {
-	_, err := db.pool.Exec(ctx, `
+	tag, err := db.pool.Exec(ctx, `
 		UPDATE projects
 		SET file_count=file_count+1, updated_at=$2
 		WHERE id=$1
 	`, projectID, NowMS())
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("project not found")
+	}
+	return nil
 }
 
 func (db *DB) AddSearchReindexJob(ctx context.Context, projectID, reason, message string) error {

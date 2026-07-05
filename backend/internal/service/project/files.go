@@ -88,6 +88,12 @@ func (s Service) UploadFile(ctx context.Context, actor permission.Actor, project
 		_ = os.Remove(tmpPath)
 		return projectstore.FileRecord{}, err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(finalPath)
+		}
+	}()
 	file := projectstore.FileRecord{
 		ID:                fileID,
 		OriginalName:      originalName,
@@ -108,7 +114,11 @@ func (s Service) UploadFile(ctx context.Context, actor permission.Actor, project
 	if err := store.AddFile(ctx, file); err != nil {
 		return projectstore.FileRecord{}, err
 	}
-	_ = s.DB.IncrementFileCount(ctx, project.ID)
+	if err := s.DB.IncrementFileCount(ctx, project.ID); err != nil {
+		_ = store.RemoveFile(ctx, file.ID)
+		return projectstore.FileRecord{}, err
+	}
+	committed = true
 	_ = s.DB.AddAudit(ctx, project.ID, actor.SubjectID, actor.UserID, "project.file.upload", file.ID, originalName)
 	return file, nil
 }

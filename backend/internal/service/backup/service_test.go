@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"labproject/backend/internal/database"
@@ -27,7 +29,7 @@ func TestBackupImportRejectsInvalidZipWithoutDatabasePollution(t *testing.T) {
 	assertProjectCount(t, db, 0)
 
 	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
-		"manifest.json": map[string]any{"format": "lab-project-backup"},
+		"manifest.json": map[string]any{"format": "lab-project-backup", "format_version": 1},
 	})))
 	assertHTTPError(t, err, http.StatusBadRequest, "database/projects.json missing from backup")
 	assertProjectCount(t, db, 0)
@@ -52,6 +54,7 @@ func TestBackupImportRejectsTraversalProjectFilesBeforeUpsert(t *testing.T) {
 		UpdatedAt:      100,
 	}
 	payload := zipWithFiles(t, map[string]any{
+		"manifest.json":                  map[string]any{"format": "lab-project-backup", "format_version": 1},
 		"database/projects.json":         []database.Project{project},
 		"projects/prj_bad/../escape.txt": "escape",
 	})
@@ -64,6 +67,38 @@ func TestBackupImportRejectsTraversalProjectFilesBeforeUpsert(t *testing.T) {
 		t.Fatalf("project after rejected import got=%#v err=%v, want nil", got, err)
 	}
 	assertProjectCount(t, db, 0)
+}
+
+func TestBackupImportRejectsInvalidProjectSQLiteWithoutFilesystemPollution(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	admin := createBackupAdmin(t, db)
+	svc := backup.Service{DB: db, StorageDir: cfg.StorageDir}
+	project := database.Project{
+		ID:             "prj_bad_sqlite",
+		Name:           "Bad SQLite",
+		OwnerUserID:    admin.ID,
+		OwnerSubjectID: "user:" + admin.ID,
+		Status:         "active",
+		StorageKey:     "prj_bad_sqlite",
+		SQLitePath:     "ignored.sqlite",
+		HeadCommitID:   "cmt_1",
+		HeadCommitNo:   1,
+		CreatedAt:      100,
+		UpdatedAt:      100,
+	}
+	payload := zipWithFiles(t, map[string]any{
+		"manifest.json":                          map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json":                 []database.Project{project},
+		"projects/prj_bad_sqlite/project.sqlite": "not a sqlite database",
+	})
+
+	_, err := svc.Import(ctx, actorForBackup(admin), bytes.NewReader(payload))
+	assertHTTPError(t, err, http.StatusBadRequest, "invalid project sqlite")
+	assertProjectCount(t, db, 0)
+	if _, statErr := os.Stat(filepath.Join(cfg.StorageDir, "projects", project.ID)); !os.IsNotExist(statErr) {
+		t.Fatalf("final project dir stat err=%v, want not exist", statErr)
+	}
 }
 
 func createBackupAdmin(t *testing.T, db *database.DB) database.User {

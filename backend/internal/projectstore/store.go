@@ -3,6 +3,7 @@ package projectstore
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -10,6 +11,9 @@ import (
 )
 
 var ErrConflict = errors.New("document commit conflict")
+var ErrInvalidSchema = errors.New("invalid project sqlite schema")
+
+const CurrentSchemaVersion = "1"
 
 type Store struct {
 	Path string
@@ -70,4 +74,30 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error {
 	return s.db.Close()
+}
+
+func ValidateExisting(path string) error {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	var version string
+	err = db.QueryRow(`SELECT value FROM project_meta WHERE key='schema_version'`).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: schema_version missing", ErrInvalidSchema)
+	}
+	if err != nil {
+		return err
+	}
+	if version != CurrentSchemaVersion {
+		return fmt.Errorf("%w: unsupported schema_version %s", ErrInvalidSchema, version)
+	}
+
+	var headID string
+	if err := db.QueryRow(`SELECT commit_id FROM document_refs WHERE name='HEAD'`).Scan(&headID); err != nil {
+		return fmt.Errorf("%w: HEAD missing", ErrInvalidSchema)
+	}
+	return nil
 }

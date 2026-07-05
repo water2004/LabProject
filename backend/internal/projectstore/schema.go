@@ -53,6 +53,9 @@ func (s *Store) migrate() error {
 			uploader_user_id TEXT NOT NULL,
 			created_at INTEGER NOT NULL
 		)`,
+		`INSERT INTO project_meta (key,value)
+		 VALUES ('schema_version','1')
+		 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`,
 	}
 	for _, stmt := range statements {
 		if _, err := s.db.Exec(stmt); err != nil {

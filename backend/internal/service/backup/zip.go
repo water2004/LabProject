@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"labproject/backend/internal/database"
+	"labproject/backend/internal/projectstore"
 	"labproject/backend/internal/util"
 )
 
@@ -36,7 +37,7 @@ func (s Service) createZip(pattern string, manifest Manifest, projects []databas
 		return "", err
 	}
 	for _, project := range projects {
-		projectRoot := filepath.Join(s.StorageDir, "projects", project.ID)
+		projectRoot := projectstore.ProjectRoot(s.StorageDir, project.StorageKey)
 		if err := addPath(zw, projectRoot, filepath.Join("projects", project.ID)); err != nil {
 			zw.Close()
 			return "", err

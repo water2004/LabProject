@@ -75,7 +75,6 @@ func (s Service) Import(ctx context.Context, actor permission.Actor, reader io.R
 			return ImportResult{}, util.HTTPError{Status: http.StatusConflict, Detail: "project already exists"}
 		}
 		project.StorageKey = project.ID
-		project.SQLitePath = filepath.Join(s.StorageDir, "projects", project.ID, "project.sqlite")
 	}
 
 	stageRoot, err := os.MkdirTemp(backupDir, "import-stage-*")
@@ -97,7 +96,7 @@ func (s Service) Import(ctx context.Context, actor permission.Actor, reader io.R
 		}
 	}
 
-	finalParent := filepath.Join(s.StorageDir, "projects")
+	finalParent := projectstore.ProjectsRoot(s.StorageDir)
 	if err := os.MkdirAll(finalParent, 0o755); err != nil {
 		return ImportResult{}, err
 	}
@@ -108,7 +107,7 @@ func (s Service) Import(ctx context.Context, actor permission.Actor, reader io.R
 		}
 	}
 	for _, project := range projects {
-		finalRoot := filepath.Join(finalParent, project.ID)
+		finalRoot := projectstore.ProjectRoot(s.StorageDir, project.StorageKey)
 		if _, err := os.Stat(finalRoot); err == nil {
 			cleanupMoved()
 			return ImportResult{}, util.HTTPError{Status: http.StatusConflict, Detail: "project files already exist"}

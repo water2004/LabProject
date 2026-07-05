@@ -8,11 +8,11 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
+	"labproject/backend/internal/projectstore"
 	"labproject/backend/internal/service/backup"
 	"labproject/backend/internal/testutil"
 	"labproject/backend/internal/util"
@@ -47,7 +47,6 @@ func TestBackupImportRejectsTraversalProjectFilesBeforeUpsert(t *testing.T) {
 		OwnerSubjectID: "user:" + admin.ID,
 		Status:         "active",
 		StorageKey:     "prj_bad",
-		SQLitePath:     "ignored.sqlite",
 		HeadCommitID:   "cmt_1",
 		HeadCommitNo:   1,
 		CreatedAt:      100,
@@ -81,7 +80,6 @@ func TestBackupImportRejectsInvalidProjectSQLiteWithoutFilesystemPollution(t *te
 		OwnerSubjectID: "user:" + admin.ID,
 		Status:         "active",
 		StorageKey:     "prj_bad_sqlite",
-		SQLitePath:     "ignored.sqlite",
 		HeadCommitID:   "cmt_1",
 		HeadCommitNo:   1,
 		CreatedAt:      100,
@@ -96,7 +94,7 @@ func TestBackupImportRejectsInvalidProjectSQLiteWithoutFilesystemPollution(t *te
 	_, err := svc.Import(ctx, actorForBackup(admin), bytes.NewReader(payload))
 	assertHTTPError(t, err, http.StatusBadRequest, "invalid project sqlite")
 	assertProjectCount(t, db, 0)
-	if _, statErr := os.Stat(filepath.Join(cfg.StorageDir, "projects", project.ID)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(projectstore.ProjectRoot(cfg.StorageDir, project.StorageKey)); !os.IsNotExist(statErr) {
 		t.Fatalf("final project dir stat err=%v, want not exist", statErr)
 	}
 }

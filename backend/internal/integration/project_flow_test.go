@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"labproject/backend/internal/projectstore"
 	"labproject/backend/internal/testutil"
 )
 
@@ -187,10 +187,14 @@ func TestProjectHTTPFlowEnforcesPermissionsVersioningFilesSearchAndBackup(t *tes
 	expectJSONDetailT(t, viewerClient, http.MethodGet, server.URL+"/v1/projects/"+created.ID, nil, http.StatusNotFound, "project not found")
 	expectSearchProjectIDsT(t, viewerClient, server.URL, "secret-alpha")
 
+	beforeImportDelete, err := db.ProjectByID(context.Background(), created.ID)
+	if err != nil || beforeImportDelete == nil {
+		t.Fatalf("project before import delete got=%#v err=%v", beforeImportDelete, err)
+	}
 	if _, err := db.Pool().Exec(context.Background(), `DELETE FROM projects WHERE id=$1`, created.ID); err != nil {
 		t.Fatalf("delete project before import: %v", err)
 	}
-	if err := os.RemoveAll(filepath.Join(cfg.StorageDir, "projects", created.ID)); err != nil {
+	if err := os.RemoveAll(projectstore.ProjectRoot(cfg.StorageDir, beforeImportDelete.StorageKey)); err != nil {
 		t.Fatalf("remove project files before import: %v", err)
 	}
 	if project, err := db.ProjectByID(context.Background(), created.ID); err != nil || project != nil {

@@ -10,12 +10,12 @@ import (
 func (db *DB) CreateProject(ctx context.Context, project Project) error {
 	_, err := db.pool.Exec(ctx, `
 		INSERT INTO projects (
-			id,name,description,owner_user_id,owner_subject_id,status,color,storage_key,sqlite_path,
+			id,name,description,owner_user_id,owner_subject_id,status,color,storage_key,
 			head_commit_id,head_commit_no,created_at,updated_at
 		)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
 	`, project.ID, project.Name, project.Description, project.OwnerUserID, project.OwnerSubjectID,
-		project.Status, project.Color, project.StorageKey, project.SQLitePath, project.HeadCommitID, project.HeadCommitNo,
+		project.Status, project.Color, project.StorageKey, project.HeadCommitID, project.HeadCommitNo,
 		project.CreatedAt)
 	return err
 }
@@ -39,12 +39,12 @@ func (db *DB) ImportProjects(ctx context.Context, projects []Project) error {
 	for _, project := range projects {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO projects (
-				id,name,description,owner_user_id,owner_subject_id,status,color,storage_key,sqlite_path,
+				id,name,description,owner_user_id,owner_subject_id,status,color,storage_key,
 				head_commit_id,head_commit_no,file_count,member_count,created_at,updated_at
 			)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		`, project.ID, project.Name, project.Description, project.OwnerUserID, project.OwnerSubjectID, project.Status,
-			project.Color, project.StorageKey, project.SQLitePath, project.HeadCommitID, project.HeadCommitNo,
+			project.Color, project.StorageKey, project.HeadCommitID, project.HeadCommitNo,
 			project.FileCount, project.MemberCount, project.CreatedAt, project.UpdatedAt)
 		if err != nil {
 			return err
@@ -154,13 +154,13 @@ func (db *DB) ProjectByID(ctx context.Context, projectID string) (*Project, erro
 	var p Project
 	err := db.pool.QueryRow(ctx, `
 		SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,u.avatar_path,p.color,p.status,
-		       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+		       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
 		       p.created_at,p.updated_at
 		FROM projects p
 		JOIN users u ON u.id=p.owner_user_id
 		WHERE p.id=$1
 	`, projectID).Scan(&p.ID, &p.Name, &p.Description, &p.OwnerUserID, &p.OwnerSubjectID, &p.OwnerDisplayName, &p.OwnerAvatarPath,
-		&p.Color, &p.Status, &p.StorageKey, &p.SQLitePath, &p.HeadCommitID, &p.HeadCommitNo, &p.FileCount,
+		&p.Color, &p.Status, &p.StorageKey, &p.HeadCommitID, &p.HeadCommitNo, &p.FileCount,
 		&p.MemberCount, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -214,7 +214,7 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 		if cursor != nil {
 			rows, err = db.pool.Query(ctx, `
 				SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+				       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
 				       p.created_at,p.updated_at,
 				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level,
 				       u.avatar_path,p.color
@@ -227,7 +227,7 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 		} else {
 			rows, err = db.pool.Query(ctx, `
 				SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+				       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
 				       p.created_at,p.updated_at,
 				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level,
 				       u.avatar_path,p.color
@@ -241,7 +241,7 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 		if cursor != nil {
 			rows, err = db.pool.Query(ctx, `
 				SELECT DISTINCT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+				       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
 				       p.created_at,p.updated_at,
 				       CASE
 				         WHEN p.owner_user_id=$1 THEN 'owner'
@@ -259,7 +259,7 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 		} else {
 			rows, err = db.pool.Query(ctx, `
 				SELECT DISTINCT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-				       p.storage_key,p.sqlite_path,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+				       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
 				       p.created_at,p.updated_at,
 				       CASE
 				         WHEN p.owner_user_id=$1 THEN 'owner'
@@ -283,7 +283,7 @@ func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string,
 	for rows.Next() {
 		var p Project
 		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.OwnerUserID, &p.OwnerSubjectID, &p.OwnerDisplayName,
-			&p.Status, &p.StorageKey, &p.SQLitePath, &p.HeadCommitID, &p.HeadCommitNo, &p.FileCount,
+			&p.Status, &p.StorageKey, &p.HeadCommitID, &p.HeadCommitNo, &p.FileCount,
 			&p.MemberCount, &p.CreatedAt, &p.UpdatedAt, &p.MyAccessLevel, &p.OwnerAvatarPath, &p.Color); err != nil {
 			return nil, err
 		}

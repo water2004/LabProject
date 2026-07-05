@@ -21,7 +21,7 @@ func (s Service) HeadDocument(ctx context.Context, actor permission.Actor, proje
 	if !s.canReadDocument(actor, project.MyAccessLevel) {
 		return projectstore.Commit{}, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return projectstore.Commit{}, err
 	}
@@ -37,7 +37,7 @@ func (s Service) Draft(ctx context.Context, actor permission.Actor, projectID st
 	if !s.canReadDocument(actor, project.MyAccessLevel) {
 		return nil, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (s Service) DiscardDraft(ctx context.Context, actor permission.Actor, proje
 	if !s.canEditDocument(actor, project.MyAccessLevel) {
 		return permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func (s Service) SaveDraft(ctx context.Context, actor permission.Actor, projectI
 	if strings.TrimSpace(input.BaseCommitID) == "" {
 		return projectstore.Draft{}, util.HTTPError{Status: http.StatusBadRequest, Detail: "base_commit_id required"}
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return projectstore.Draft{}, err
 	}
@@ -90,7 +90,7 @@ func (s Service) Commit(ctx context.Context, actor permission.Actor, projectID s
 	if !s.canEditDocument(actor, project.MyAccessLevel) {
 		return projectstore.Commit{}, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return projectstore.Commit{}, err
 	}
@@ -121,7 +121,7 @@ func (s Service) ListCommits(ctx context.Context, actor permission.Actor, projec
 	if !s.canReadCommit(actor, project.MyAccessLevel) {
 		return nil, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (s Service) CommitByID(ctx context.Context, actor permission.Actor, project
 	if !s.canReadCommit(actor, project.MyAccessLevel) {
 		return projectstore.Commit{}, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return projectstore.Commit{}, err
 	}
@@ -157,7 +157,7 @@ func (s Service) Diff(ctx context.Context, actor permission.Actor, projectID, co
 	if !s.canReadCommit(actor, project.MyAccessLevel) {
 		return projectstore.DiffResult{}, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return projectstore.DiffResult{}, err
 	}
@@ -173,7 +173,7 @@ func (s Service) Rollback(ctx context.Context, actor permission.Actor, projectID
 	if !s.canRollback(actor, project.MyAccessLevel) {
 		return projectstore.Commit{}, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return projectstore.Commit{}, err
 	}

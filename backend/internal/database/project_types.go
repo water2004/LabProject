@@ -12,7 +12,6 @@ type Project struct {
 	Color            string `json:"color"`
 	Status           string `json:"status"`
 	StorageKey       string `json:"-"`
-	SQLitePath       string `json:"-"`
 	HeadCommitID     string `json:"head_commit_id"`
 	HeadCommitNo     int    `json:"head_commit_no"`
 	FileCount        int    `json:"file_count"`

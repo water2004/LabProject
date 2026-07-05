@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"path/filepath"
 	"strings"
 
 	"labproject/backend/internal/database"
@@ -329,7 +328,7 @@ func (r *Router) downloadFile(w http.ResponseWriter, req *http.Request, actor pe
 		util.Error(w, err)
 		return
 	}
-	path := filepath.Join(r.cfg.StorageDir, "projects", project.ID, filepath.FromSlash(file.RelativePath))
+	path := projectstore.FilePath(r.cfg.StorageDir, project.StorageKey, file.StoredName)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+file.OriginalName+`"`)
 	if file.MimeType != "" {
 		w.Header().Set("Content-Type", file.MimeType)

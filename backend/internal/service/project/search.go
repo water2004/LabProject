@@ -6,7 +6,6 @@ import (
 
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
-	"labproject/backend/internal/projectstore"
 	"labproject/backend/internal/search"
 )
 
@@ -78,7 +77,7 @@ func (s Service) ensureVisibleProjectsIndexed(ctx context.Context, projects []da
 
 func (s Service) reindexProjects(ctx context.Context, projects []database.Project) {
 	for _, project := range projects {
-		store, err := projectstore.Open(project.SQLitePath)
+		store, err := s.openProjectStore(project)
 		if err != nil {
 			_ = s.DB.AddSearchReindexJob(ctx, project.ID, "search_reindex", err.Error())
 			continue

@@ -2,7 +2,6 @@ package database_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"labproject/backend/internal/database"
@@ -11,7 +10,7 @@ import (
 
 func TestProjectsListVisibilityMembersCountsAndEventsExactly(t *testing.T) {
 	ctx := context.Background()
-	db, cfg := testutil.NewTestDB(t)
+	db, _ := testutil.NewTestDB(t)
 
 	admin := mustCreateUser(t, db, "admin@example.com", database.RoleAdmin)
 	owner := mustCreateUser(t, db, "owner@example.com", database.RoleProjectLeader)
@@ -26,7 +25,6 @@ func TestProjectsListVisibilityMembersCountsAndEventsExactly(t *testing.T) {
 		OwnerSubjectID: "user:" + owner.ID,
 		Status:         "active",
 		StorageKey:     "prj_owner",
-		SQLitePath:     filepath.Join(cfg.StorageDir, "projects", "prj_owner", "project.sqlite"),
 		HeadCommitID:   "cmt_owner",
 		HeadCommitNo:   1,
 		CreatedAt:      100,
@@ -40,7 +38,6 @@ func TestProjectsListVisibilityMembersCountsAndEventsExactly(t *testing.T) {
 		OwnerSubjectID: "user:" + other.ID,
 		Status:         "active",
 		StorageKey:     "prj_other",
-		SQLitePath:     filepath.Join(cfg.StorageDir, "projects", "prj_other", "project.sqlite"),
 		HeadCommitID:   "cmt_other",
 		HeadCommitNo:   1,
 		CreatedAt:      200,

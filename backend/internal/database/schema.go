@@ -63,7 +63,6 @@ func (db *DB) Migrate(ctx context.Context) error {
 			owner_subject_id TEXT NOT NULL REFERENCES permission_subjects(id),
 			status TEXT NOT NULL CHECK(status IN ('active','archived')),
 			storage_key TEXT NOT NULL UNIQUE,
-			sqlite_path TEXT NOT NULL,
 			head_commit_id TEXT NOT NULL DEFAULT '',
 			head_commit_no INTEGER NOT NULL DEFAULT 0,
 			file_count INTEGER NOT NULL DEFAULT 0,
@@ -72,6 +71,7 @@ func (db *DB) Migrate(ctx context.Context) error {
 			updated_at BIGINT NOT NULL,
 			archived_at BIGINT
 		)`,
+		`ALTER TABLE projects DROP COLUMN IF EXISTS sqlite_path`,
 		// color is a palette key (e.g. "blue") chosen by the owner for the card
 		// accent bar. Empty means "auto" — the frontend derives one from the id.
 		`ALTER TABLE projects ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT ''`,

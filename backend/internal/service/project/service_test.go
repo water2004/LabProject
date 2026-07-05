@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -180,7 +179,7 @@ func TestCreateProjectCleansStorageWhenPostgresCreateFails(t *testing.T) {
 		t.Fatal("CreateProject error=nil, want postgres create failure")
 	}
 
-	projectRoot := filepath.Join(cfg.StorageDir, "projects")
+	projectRoot := projectstore.ProjectsRoot(cfg.StorageDir)
 	entries, readErr := os.ReadDir(projectRoot)
 	if os.IsNotExist(readErr) {
 		return
@@ -216,7 +215,7 @@ func TestUploadFileRollsBackSQLiteAndDiskWhenPostgresCountFails(t *testing.T) {
 		t.Fatal("UploadFile error=nil, want postgres count failure")
 	}
 
-	filesRoot := filepath.Join(cfg.StorageDir, "projects", created.ID, "files")
+	filesRoot := projectstore.FilesDir(cfg.StorageDir, created.StorageKey)
 	entries, readErr := os.ReadDir(filesRoot)
 	if readErr != nil {
 		t.Fatalf("read files root after failed upload: %v", readErr)
@@ -225,7 +224,7 @@ func TestUploadFileRollsBackSQLiteAndDiskWhenPostgresCountFails(t *testing.T) {
 		t.Fatalf("file entries after failed upload=%v, want empty", entryNames(entries))
 	}
 
-	store, err := projectstore.Open(created.SQLitePath)
+	store, err := projectstore.Open(projectstore.SQLitePath(cfg.StorageDir, created.StorageKey))
 	if err != nil {
 		t.Fatalf("open project sqlite after failed upload: %v", err)
 	}

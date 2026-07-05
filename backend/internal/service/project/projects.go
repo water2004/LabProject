@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"labproject/backend/internal/database"
@@ -29,15 +28,16 @@ func (s Service) CreateProject(ctx context.Context, actor permission.Actor, inpu
 		return database.Project{}, util.HTTPError{Status: http.StatusBadRequest, Detail: "project name required"}
 	}
 	projectID := util.NewID("prj")
-	projectDir := filepath.Join(s.StorageDir, "projects", projectID)
-	sqlitePath := filepath.Join(projectDir, "project.sqlite")
+	storageKey := projectID
+	projectDir := projectstore.ProjectRoot(s.StorageDir, storageKey)
+	sqlitePath := projectstore.SQLitePath(s.StorageDir, storageKey)
 	created := false
 	defer func() {
 		if !created {
 			_ = os.RemoveAll(projectDir)
 		}
 	}()
-	if err := os.MkdirAll(filepath.Join(projectDir, "files"), 0o755); err != nil {
+	if err := os.MkdirAll(projectstore.FilesDir(s.StorageDir, storageKey), 0o755); err != nil {
 		return database.Project{}, err
 	}
 	store, err := projectstore.Open(sqlitePath)
@@ -64,8 +64,7 @@ func (s Service) CreateProject(ctx context.Context, actor permission.Actor, inpu
 		OwnerUserID:    actor.UserID,
 		OwnerSubjectID: actor.SubjectID,
 		Status:         "active",
-		StorageKey:     projectID,
-		SQLitePath:     sqlitePath,
+		StorageKey:     storageKey,
 		HeadCommitID:   commit.ID,
 		HeadCommitNo:   commit.CommitNo,
 		CreatedAt:      now,

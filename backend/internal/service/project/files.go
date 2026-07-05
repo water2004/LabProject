@@ -41,7 +41,7 @@ func (s Service) ListFiles(ctx context.Context, actor permission.Actor, projectI
 	if !s.canReadFile(actor, project.MyAccessLevel) {
 		return nil, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +63,8 @@ func (s Service) UploadFile(ctx context.Context, actor permission.Actor, project
 		safeName = "upload.bin"
 	}
 	storedName := fileID + "-" + safeName
-	relativePath := filepath.ToSlash(filepath.Join("files", storedName))
-	finalPath := filepath.Join(s.StorageDir, "projects", project.ID, "files", storedName)
+	relativePath := projectstore.FileRelativePath(storedName)
+	finalPath := s.projectFilePath(project, storedName)
 	if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
 		return projectstore.FileRecord{}, err
 	}
@@ -106,7 +106,7 @@ func (s Service) UploadFile(ctx context.Context, actor permission.Actor, project
 		UploaderUserID:    actor.UserID,
 		CreatedAt:         database.NowMS(),
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return projectstore.FileRecord{}, err
 	}
@@ -131,7 +131,7 @@ func (s Service) File(ctx context.Context, actor permission.Actor, projectID, fi
 	if !s.canReadFile(actor, project.MyAccessLevel) {
 		return database.Project{}, projectstore.FileRecord{}, permission.ErrForbidden
 	}
-	store, err := projectstore.Open(project.SQLitePath)
+	store, err := s.openProjectStore(project)
 	if err != nil {
 		return database.Project{}, projectstore.FileRecord{}, err
 	}

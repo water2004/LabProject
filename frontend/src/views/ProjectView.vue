@@ -121,10 +121,13 @@
             <el-button size="small" plain type="warning" @click="discardDialog = true">放弃草稿</el-button>
           </div>
         </div>
-        <article
+        <!-- Rendered via the editor's readonly mode so math / tables / mermaid
+             look identical to editing. -->
+        <MarkdownEditor
           v-if="markdown.trim()"
-          class="markdown-preview p-6 sm:p-8 max-w-none"
-          v-html="renderedMarkdown"
+          :model-value="markdown"
+          :project-id="projectId"
+          readonly
         />
         <div v-else class="py-20 px-6 text-center">
           <div class="w-14 h-14 rounded-full mx-auto flex items-center justify-center mb-3"
@@ -480,7 +483,6 @@ import DiffPane from '@/components/project/DiffPane.vue'
 import FilePreview from '@/components/project/FilePreview.vue'
 import Avatar from '@/components/common/Avatar.vue'
 import UserSearchSelect from '@/components/common/UserSearchSelect.vue'
-import { renderMarkdown } from '@/markdown'
 import {
   addMember, commitDocument, discardDraft, getCommitDiff, getDocument, getDraft, getProject,
   listCommits, listFiles, listMembers, revokeMember, rollbackCommit, saveDraft, transferProjectOwner,
@@ -552,7 +554,6 @@ const selectedCommitId = ref<string | null>(null)
 const currentDiff = ref<any>(null)
 const diffLoading = ref(false)
 
-const renderedMarkdown = computed(() => renderMarkdown(markdown.value))
 const hasChanges = computed(() => markdown.value !== originalMarkdown.value)
 const canEditDocument = computed(() => {
   if (project.value?.status === 'archived') return false

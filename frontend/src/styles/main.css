@@ -243,6 +243,21 @@
   transform: scale(0.97);
 }
 
+/* Default (plain/secondary) buttons in dark mode. EP's default button uses
+   --el-button-bg-color (white-ish) and light borders, which glow against the
+   dark UI. Rebind them to our dark surface tokens. Type buttons (primary/
+   warning/danger) keep their own colors. */
+.dark .el-button {
+  --el-button-bg-color: var(--color-surface-elevated);
+  --el-button-border-color: var(--color-border-strong);
+  --el-button-text-color: var(--color-text);
+  --el-button-hover-bg-color: var(--color-surface-hover);
+  --el-button-hover-border-color: var(--color-text-tertiary);
+  --el-button-hover-text-color: var(--color-text);
+  --el-button-active-bg-color: var(--color-surface-hover);
+  --el-button-active-border-color: var(--color-text-tertiary);
+}
+
 /* Focus rings */
 .el-input__wrapper.is-focus {
   box-shadow: var(--shadow-focus) !important;
@@ -289,6 +304,18 @@
 .dark .el-dropdown-menu__item:hover {
   background-color: var(--color-surface-hover);
   color: var(--color-text);
+}
+
+/* Popover / popper dark mode (table grid picker, tooltips) */
+.dark .el-popover.el-popper,
+.dark .el-popper {
+  background: var(--color-surface-elevated) !important;
+  border: 1px solid var(--color-border) !important;
+  color: var(--color-text);
+}
+.dark .el-popper .el-popper__arrow::before {
+  background: var(--color-surface-elevated) !important;
+  border-color: var(--color-border) !important;
 }
 
 /* Table dark mode */

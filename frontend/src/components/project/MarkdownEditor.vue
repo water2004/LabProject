@@ -1,7 +1,19 @@
 <template>
-  <!-- Bounded height + internal scroll so the pinned header/toolbar never
-       scrolls out of reach as the document grows. -->
-  <div class="card overflow-hidden flex flex-col relative" :style="{ height: 'calc(100vh - 220px)', minHeight: '480px' }">
+  <!-- Readonly (read mode): chrome-less document; the caller supplies the card.
+       Grows naturally with content. -->
+  <div v-if="readonly" class="milkdown-readonly">
+    <MilkdownProvider>
+      <MilkdownHost :model-value="modelValue" :project-id="projectId" readonly />
+    </MilkdownProvider>
+  </div>
+
+  <!-- Editable: bounded height + internal scroll so the pinned header/toolbar
+       never scrolls out of reach as the document grows. -->
+  <div
+    v-else
+    class="card overflow-hidden flex flex-col relative"
+    :style="{ height: 'calc(100vh - 220px)', minHeight: '480px' }"
+  >
     <!-- WYSIWYG mode -->
     <template v-if="mode === 'wysiwyg'">
       <MilkdownProvider>
@@ -63,6 +75,7 @@ import '@/styles/crepe-editor.css'
 const props = defineProps<{
   modelValue: string
   projectId: string
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{

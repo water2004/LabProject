@@ -10,9 +10,9 @@
      read without needing borders. --editor-line is a mid gray for table grid
      lines only; toolbar/menu icons get their own foreground color below since
      Crepe otherwise paints them with the (faint) outline color. */
-  --editor-panel: #f1f2f5;        /* code block bg, table header */
-  --editor-panel-low: #e8eaee;    /* nested / lower surfaces */
-  --editor-line: #b9bfc9;         /* table grid lines — clearly visible */
+  --editor-panel: #f8f9fb;        /* code block bg, table header — very light */
+  --editor-panel-low: #f1f2f5;    /* nested / lower surfaces */
+  --editor-line: #d3d8e0;         /* table grid lines — visible but soft */
 
   --crepe-color-background: var(--color-bg);
   --crepe-color-on-background: var(--color-text);
@@ -46,9 +46,9 @@
 }
 
 .dark .milkdown {
-  --editor-panel: #1c1d21;
-  --editor-panel-low: #16171a;
-  --editor-line: #41444c;
+  --editor-panel: #191a1e;
+  --editor-panel-low: #141518;
+  --editor-line: #383b42;
   --crepe-shadow-1: 0 1px 3px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.55);
   --crepe-shadow-2: 0 2px 6px rgba(0, 0, 0, 0.55), 0 8px 24px rgba(0, 0, 0, 0.6);
 }
@@ -59,6 +59,18 @@
   min-height: 100%;
   outline: none;
 }
+
+/* Readonly (read mode): grow with content, roomier reading padding, and no
+   fixed min-height (there's no bounded parent to fill). */
+.milkdown-readonly .milkdown .ProseMirror {
+  min-height: 0;
+  padding: 1.5rem 2rem;
+}
+@media (min-width: 640px) {
+  .milkdown-readonly .milkdown .ProseMirror { padding: 2rem 2.5rem; }
+}
+/* Readonly surface shouldn't paint the editor bg tint — sit on the card. */
+.milkdown-readonly .milkdown { background: transparent; }
 
 /* Typography parity with the read-mode markdown-preview. */
 .milkdown .ProseMirror h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; }

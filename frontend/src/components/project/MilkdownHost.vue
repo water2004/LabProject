@@ -1,9 +1,9 @@
 <template>
-  <div class="flex flex-col h-full min-h-0">
+  <div :class="readonly ? '' : 'flex flex-col h-full min-h-0'">
     <!-- Slim pinned header: table insert + source toggle. Formatting lives in
          Crepe's floating selection toolbar and slash (/) menu, so nothing here
          scrolls away with the document. -->
-    <div class="flex items-center gap-1 px-3 py-2 border-b border-[var(--color-border)] shrink-0">
+    <div v-if="!readonly" class="flex items-center gap-1 px-3 py-2 border-b border-[var(--color-border)] shrink-0">
       <el-popover
         :visible="tablePickerOpen"
         placement="bottom-start"
@@ -51,8 +51,9 @@
       </button>
     </div>
 
-    <!-- Editor surface scrolls internally so the header above stays pinned. -->
-    <div class="flex-1 overflow-auto min-h-0" @keydown="onKeydown">
+    <!-- Editable: surface scrolls internally so the header stays pinned.
+         Readonly: grows with content like a normal document. -->
+    <div :class="readonly ? '' : 'flex-1 overflow-auto min-h-0'" @keydown="onKeydown">
       <Milkdown />
     </div>
   </div>
@@ -67,6 +68,7 @@ import { listenerCtx } from '@milkdown/kit/plugin/listener'
 import { callCommand, replaceAll } from '@milkdown/kit/utils'
 import { insertTableCommand } from '@milkdown/kit/preset/gfm'
 import { languages } from '@codemirror/language-data'
+import { EditorView } from '@codemirror/view'
 import { EditPen, Grid } from '@element-plus/icons-vue'
 import { uploadFile } from '@/api'
 import { renderMermaid } from './mermaidPreview'
@@ -74,7 +76,27 @@ import { renderMermaid } from './mermaidPreview'
 const props = defineProps<{
   modelValue: string
   projectId: string
+  readonly?: boolean
 }>()
+
+// CodeMirror ships its own gutter/line-number colors; since Crepe passes no
+// theme, line numbers render with CM's default (dark) tone regardless of our
+// app theme. This transparent theme hands the coloring back to our CSS vars.
+const cmTheme = EditorView.theme({
+  '&': { backgroundColor: 'transparent', color: 'var(--color-text)' },
+  '.cm-gutters': {
+    backgroundColor: 'transparent',
+    color: 'var(--color-text-tertiary)',
+    border: 'none',
+  },
+  '.cm-lineNumbers .cm-gutterElement': { color: 'var(--color-text-tertiary)' },
+  '.cm-activeLine': { backgroundColor: 'var(--color-surface-hover)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--color-surface-hover)', color: 'var(--color-text-secondary)' },
+  '.cm-cursor': { borderLeftColor: 'var(--color-text)' },
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
+    backgroundColor: 'var(--color-accent-subtle)',
+  },
+})
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
@@ -106,23 +128,28 @@ const { get } = useEditor((root) => {
       },
       [Crepe.Feature.CodeMirror]: {
         languages,
+        theme: cmTheme,
         // Render ```mermaid fenced blocks as live diagrams. Any other language
         // returns null → plain code preview. Mermaid stays standard markdown.
         renderPreview: (language: string, content: string) => {
           if (language?.toLowerCase() !== 'mermaid' || !content.trim()) return null
           return renderMermaid(content)
         },
+        // In readonly (read mode) show the rendered diagram, not the source.
         previewOnlyByDefault: true,
       },
     },
   })
-  // Crepe exposes the listener manager via .on().
-  crepe.on((listener) => {
-    listener.markdownUpdated((_ctx, markdown) => {
-      lastEmitted = markdown
-      emit('update:modelValue', markdown)
+  if (props.readonly) crepe.setReadonly(true)
+  // Only editable instances emit changes back to the model.
+  if (!props.readonly) {
+    crepe.on((listener) => {
+      listener.markdownUpdated((_ctx, markdown) => {
+        lastEmitted = markdown
+        emit('update:modelValue', markdown)
+      })
     })
-  })
+  }
   return crepe
 })
 

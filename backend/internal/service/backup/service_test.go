@@ -6,17 +6,130 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
 	"labproject/backend/internal/projectstore"
 	"labproject/backend/internal/service/backup"
+	projectsvc "labproject/backend/internal/service/project"
 	"labproject/backend/internal/testutil"
 	"labproject/backend/internal/util"
 )
+
+func TestBackupExportProjectFullAndImportRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	admin := createBackupAdmin(t, db)
+	owner := createBackupLeader(t, db, "backup-owner@example.com")
+	stranger := createBackupLeader(t, db, "backup-stranger@example.com")
+	projects := projectsvc.Service{DB: db, StorageDir: cfg.StorageDir}
+	svc := backup.Service{DB: db, StorageDir: cfg.StorageDir}
+
+	created, err := projects.CreateProject(ctx, actorForBackup(owner), projectsvc.CreateProjectInput{
+		Name:            "Backup Round Trip",
+		Description:     "export/import contract",
+		InitialMarkdown: "# Backup\nalpha\n",
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	uploaded, err := projects.UploadFile(ctx, actorForBackup(owner), created.ID, "report.txt", "text/plain", strings.NewReader("backup file"))
+	if err != nil {
+		t.Fatalf("upload project file: %v", err)
+	}
+
+	projectPath, projectName, err := svc.ExportProject(ctx, actorForBackup(owner), created.ID)
+	if err != nil {
+		t.Fatalf("export project: %v", err)
+	}
+	if !strings.HasPrefix(projectName, "project-"+created.ID+"-") || !strings.HasSuffix(projectName, ".zip") {
+		t.Fatalf("project export filename=%q", projectName)
+	}
+	projectZip := readFile(t, projectPath)
+	assertZipContainsExact(t, projectZip,
+		"manifest.json",
+		"database/projects.json",
+		"projects/"+created.ID+"/project.sqlite",
+		"projects/"+created.ID+"/files/"+uploaded.StoredName,
+	)
+	manifest := readZipJSON[backup.Manifest](t, projectZip, "manifest.json")
+	if manifest.Format != "lab-project-backup" || manifest.Version != 1 || manifest.Kind != "project" ||
+		len(manifest.Projects) != 1 || manifest.Projects[0].ID != created.ID {
+		t.Fatalf("project export manifest mismatch: %#v", manifest)
+	}
+	serializedProjects := readZipEntry(t, projectZip, "database/projects.json")
+	if strings.Contains(string(serializedProjects), "storage_key") || strings.Contains(string(serializedProjects), "sqlite") {
+		t.Fatalf("projects.json leaked physical storage fields: %s", string(serializedProjects))
+	}
+
+	if _, _, err := svc.ExportProject(ctx, actorForBackup(stranger), created.ID); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("stranger export project error=%v, want ErrForbidden", err)
+	}
+	if _, _, err := svc.ExportProject(ctx, actorForBackup(owner), "prj_missing"); !isBackupHTTPError(err, http.StatusNotFound, "project not found") {
+		t.Fatalf("missing project export error=%v, want project not found", err)
+	}
+
+	fullPath, fullName, err := svc.ExportFull(ctx, actorForBackup(admin))
+	if err != nil {
+		t.Fatalf("export full backup: %v", err)
+	}
+	if !strings.HasPrefix(fullName, "full-backup-") || !strings.HasSuffix(fullName, ".zip") {
+		t.Fatalf("full export filename=%q", fullName)
+	}
+	fullZip := readFile(t, fullPath)
+	fullManifest := readZipJSON[backup.Manifest](t, fullZip, "manifest.json")
+	if fullManifest.Kind != "full" || len(fullManifest.Projects) != 1 || fullManifest.Projects[0].ID != created.ID {
+		t.Fatalf("full export manifest mismatch: %#v", fullManifest)
+	}
+	if _, _, err := svc.ExportFull(ctx, actorForBackup(owner)); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("owner full export error=%v, want ErrForbidden", err)
+	}
+
+	existing, err := db.ProjectByID(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("project before delete: %v", err)
+	}
+	if existing == nil {
+		t.Fatal("project missing before round-trip delete")
+	}
+	if _, err := db.Pool().Exec(ctx, `DELETE FROM projects WHERE id=$1`, created.ID); err != nil {
+		t.Fatalf("delete project before import: %v", err)
+	}
+	if err := os.RemoveAll(projectstore.ProjectRoot(cfg.StorageDir, existing.StorageKey)); err != nil {
+		t.Fatalf("remove project storage before import: %v", err)
+	}
+
+	result, err := svc.Import(ctx, actorForBackup(admin), bytes.NewReader(projectZip))
+	if err != nil {
+		t.Fatalf("import project backup: %v", err)
+	}
+	if result.ImportedProjects != 1 {
+		t.Fatalf("import result=%#v, want one project", result)
+	}
+	restored, err := db.ProjectByID(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("project after import: %v", err)
+	}
+	if restored == nil || restored.StorageKey != restored.ID || restored.FileCount != 1 || restored.HeadCommitNo != created.HeadCommitNo {
+		t.Fatalf("restored project mismatch: %#v", restored)
+	}
+	if err := projectstore.ValidateExisting(projectstore.SQLitePath(cfg.StorageDir, restored.StorageKey)); err != nil {
+		t.Fatalf("validate restored sqlite: %v", err)
+	}
+	restoredFile := projectstore.FilePath(cfg.StorageDir, restored.StorageKey, uploaded.StoredName)
+	if got := string(readFile(t, restoredFile)); got != "backup file" {
+		t.Fatalf("restored file=%q, want backup file", got)
+	}
+
+	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(projectZip))
+	assertHTTPError(t, err, http.StatusConflict, "project already exists")
+}
 
 func TestBackupImportRejectsInvalidZipWithoutDatabasePollution(t *testing.T) {
 	ctx := context.Background()
@@ -112,6 +225,20 @@ func createBackupAdmin(t *testing.T, db *database.DB) database.User {
 	return *admin
 }
 
+func createBackupLeader(t *testing.T, db *database.DB, email string) database.User {
+	t.Helper()
+	user, err := db.CreateUser(context.Background(), database.CreateUserInput{
+		Email:       email,
+		Password:    "Leader123!",
+		DisplayName: email,
+		RoleID:      database.RoleProjectLeader,
+	})
+	if err != nil {
+		t.Fatalf("create backup leader %s: %v", email, err)
+	}
+	return *user
+}
+
 func actorForBackup(user database.User) permission.Actor {
 	return permission.NewActor(user.ID, user.Permissions)
 }
@@ -144,13 +271,14 @@ func zipWithFiles(t *testing.T, files map[string]any) []byte {
 
 func assertHTTPError(t *testing.T, err error, wantStatus int, wantDetail string) {
 	t.Helper()
+	if !isBackupHTTPError(err, wantStatus, wantDetail) {
+		t.Fatalf("error=%v, want util.HTTPError status=%d detail=%q", err, wantStatus, wantDetail)
+	}
+}
+
+func isBackupHTTPError(err error, wantStatus int, wantDetail string) bool {
 	var httpErr util.HTTPError
-	if !errors.As(err, &httpErr) {
-		t.Fatalf("error=%v, want util.HTTPError", err)
-	}
-	if httpErr.Status != wantStatus || httpErr.Detail != wantDetail {
-		t.Fatalf("http error=%#v, want status=%d detail=%q", httpErr, wantStatus, wantDetail)
-	}
+	return errors.As(err, &httpErr) && httpErr.Status == wantStatus && httpErr.Detail == wantDetail
 }
 
 func assertProjectCount(t *testing.T, db *database.DB, want int) {
@@ -161,5 +289,65 @@ func assertProjectCount(t *testing.T, db *database.DB, want int) {
 	}
 	if count != want {
 		t.Fatalf("project count=%d, want=%d", count, want)
+	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read file %s: %v", path, err)
+	}
+	return data
+}
+
+func readZipJSON[T any](t *testing.T, data []byte, name string) T {
+	t.Helper()
+	var out T
+	if err := json.Unmarshal(readZipEntry(t, data, name), &out); err != nil {
+		t.Fatalf("decode zip json %s: %v", name, err)
+	}
+	return out
+}
+
+func readZipEntry(t *testing.T, data []byte, name string) []byte {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	for _, file := range reader.File {
+		if filepath.ToSlash(file.Name) != name {
+			continue
+		}
+		rc, err := file.Open()
+		if err != nil {
+			t.Fatalf("open zip entry %s: %v", name, err)
+		}
+		defer rc.Close()
+		raw, err := io.ReadAll(rc)
+		if err != nil {
+			t.Fatalf("read zip entry %s: %v", name, err)
+		}
+		return raw
+	}
+	t.Fatalf("zip entry %q missing", name)
+	return nil
+}
+
+func assertZipContainsExact(t *testing.T, data []byte, names ...string) {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	seen := make(map[string]bool, len(reader.File))
+	for _, file := range reader.File {
+		seen[filepath.ToSlash(file.Name)] = true
+	}
+	for _, name := range names {
+		if !seen[name] {
+			t.Fatalf("zip missing %q; entries=%#v", name, seen)
+		}
 	}
 }

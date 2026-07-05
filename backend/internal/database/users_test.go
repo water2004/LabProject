@@ -184,6 +184,130 @@ func TestUsersUpdateOwnAccountAndPasswordRotationContracts(t *testing.T) {
 	}
 }
 
+func TestUsersListAvatarAndRefreshTokenContracts(t *testing.T) {
+	ctx := context.Background()
+	db, _ := testutil.NewTestDB(t)
+
+	admin, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "list-admin@example.com",
+		Password:    "Admin123!",
+		DisplayName: "List Admin",
+	})
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	first, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email:       "list-first@example.com",
+		Password:    "Password123!",
+		DisplayName: "List First",
+		RoleID:      database.RoleProjectLeader,
+	})
+	if err != nil {
+		t.Fatalf("create first user: %v", err)
+	}
+	second, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email:       "list-second@example.com",
+		Password:    "Password123!",
+		DisplayName: "List Second",
+		RoleID:      database.RoleProjectLeader,
+	})
+	if err != nil {
+		t.Fatalf("create second user: %v", err)
+	}
+
+	users, err := db.ListUsers(ctx, 2, nil)
+	if err != nil {
+		t.Fatalf("list first page users: %v", err)
+	}
+	if len(users) != 2 || len(users[0].Roles) == 0 || len(users[0].Permissions) == 0 {
+		t.Fatalf("first user page mismatch: %#v", users)
+	}
+	seen := map[string]bool{users[0].ID: true, users[1].ID: true}
+	next, err := db.ListUsers(ctx, 2, &database.UserCursor{CreatedAt: users[1].CreatedAt, ID: users[1].ID})
+	if err != nil {
+		t.Fatalf("list second page users: %v", err)
+	}
+	if len(next) != 1 || seen[next[0].ID] || !(next[0].ID == admin.ID || next[0].ID == first.ID || next[0].ID == second.ID) {
+		t.Fatalf("second user page mismatch: first=%#v second=%#v", users, next)
+	}
+
+	old, err := db.SetAvatarPath(ctx, first.ID, "avatars/"+first.ID+"/one.png")
+	if err != nil {
+		t.Fatalf("set first avatar: %v", err)
+	}
+	if old != "" {
+		t.Fatalf("first avatar old path=%q, want empty", old)
+	}
+	gotPath, err := db.AvatarPathForUser(ctx, first.ID)
+	if err != nil {
+		t.Fatalf("avatar path for user: %v", err)
+	}
+	if gotPath != "avatars/"+first.ID+"/one.png" {
+		t.Fatalf("avatar path=%q, want first path", gotPath)
+	}
+	old, err = db.SetAvatarPath(ctx, first.ID, "avatars/"+first.ID+"/two.png")
+	if err != nil {
+		t.Fatalf("set second avatar: %v", err)
+	}
+	if old != "avatars/"+first.ID+"/one.png" {
+		t.Fatalf("second avatar old path=%q, want first path", old)
+	}
+	gotPath, err = db.AvatarPathForUser(ctx, "usr_missing")
+	if err != nil || gotPath != "" {
+		t.Fatalf("missing avatar path=%q err=%v, want empty nil", gotPath, err)
+	}
+	if _, err := db.SetAvatarPath(ctx, "usr_missing", "avatars/missing.png"); !errors.Is(err, database.ErrUserNotFound) {
+		t.Fatalf("missing set avatar error=%v, want ErrUserNotFound", err)
+	}
+
+	if err := db.CreateRefreshToken(ctx, second.ID, "refresh-old", database.NowMS()+60_000); err != nil {
+		t.Fatalf("create old refresh: %v", err)
+	}
+	token, err := db.GetRefreshToken(ctx, "refresh-old")
+	if err != nil {
+		t.Fatalf("get refresh token: %v", err)
+	}
+	if token == nil || token.UserID != second.ID || token.RevokedAt != nil {
+		t.Fatalf("refresh token mismatch: %#v", token)
+	}
+	rotatedUserID, rotated, err := db.RotateRefreshToken(ctx, "refresh-old", "refresh-new", database.NowMS()+120_000)
+	if err != nil {
+		t.Fatalf("rotate refresh token: %v", err)
+	}
+	if !rotated || rotatedUserID != second.ID {
+		t.Fatalf("rotate result user=%q rotated=%v", rotatedUserID, rotated)
+	}
+	token, err = db.GetRefreshToken(ctx, "refresh-old")
+	if err != nil {
+		t.Fatalf("get old refresh after rotate: %v", err)
+	}
+	if token == nil || token.RotatedAt == nil || token.RevokedAt == nil {
+		t.Fatalf("old refresh after rotate mismatch: %#v", token)
+	}
+	if _, rotated, err := db.RotateRefreshToken(ctx, "refresh-old", "refresh-newer", database.NowMS()+120_000); err != nil || rotated {
+		t.Fatalf("second rotate rotated=%v err=%v, want false nil", rotated, err)
+	}
+	if err := db.DeleteRefreshToken(ctx, "refresh-new"); err != nil {
+		t.Fatalf("delete refresh token: %v", err)
+	}
+	assertRefreshExists(t, db, "refresh-new", false)
+	if err := db.CreateRefreshToken(ctx, second.ID, "refresh-keep", database.NowMS()+60_000); err != nil {
+		t.Fatalf("create keep refresh: %v", err)
+	}
+	if err := db.CreateRefreshToken(ctx, second.ID, "refresh-drop", database.NowMS()+60_000); err != nil {
+		t.Fatalf("create drop refresh: %v", err)
+	}
+	if err := db.DeleteRefreshTokensForUserExcept(ctx, second.ID, "refresh-keep"); err != nil {
+		t.Fatalf("delete refresh except keep: %v", err)
+	}
+	assertRefreshExists(t, db, "refresh-keep", true)
+	assertRefreshExists(t, db, "refresh-drop", false)
+	if err := db.DeleteRefreshTokensForUser(ctx, second.ID); err != nil {
+		t.Fatalf("delete all refresh tokens for user: %v", err)
+	}
+	assertRefreshExists(t, db, "refresh-keep", false)
+}
+
 func assertRefreshCount(t *testing.T, db *database.DB, userID string, want int) {
 	t.Helper()
 	var count int

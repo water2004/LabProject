@@ -163,6 +163,128 @@ func TestProjectsListVisibilityMembersCountsAndEventsExactly(t *testing.T) {
 	assertTableCount(t, db, "project_audit_logs", 1)
 }
 
+func TestProjectsImportMetadataStatusTransferAndAllVisibleContracts(t *testing.T) {
+	ctx := context.Background()
+	db, _ := testutil.NewTestDB(t)
+
+	admin := mustCreateUser(t, db, "import-admin@example.com", database.RoleAdmin)
+	owner := mustCreateUser(t, db, "import-owner@example.com", database.RoleProjectLeader)
+	successor := mustCreateUser(t, db, "import-successor@example.com", database.RoleProjectLeader)
+	viewer := mustCreateUser(t, db, "import-viewer@example.com", database.RoleProjectLeader)
+
+	imported := []database.Project{
+		{
+			ID:             "prj_import_one",
+			Name:           "Imported One",
+			Description:    "first import",
+			OwnerUserID:    owner.ID,
+			OwnerSubjectID: "user:" + owner.ID,
+			Status:         "active",
+			Color:          "teal",
+			StorageKey:     "prj_import_one",
+			HeadCommitID:   "cmt_one",
+			HeadCommitNo:   7,
+			FileCount:      2,
+			MemberCount:    0,
+			CreatedAt:      100,
+			UpdatedAt:      300,
+		},
+		{
+			ID:             "prj_import_two",
+			Name:           "Imported Two",
+			Description:    "second import",
+			OwnerUserID:    successor.ID,
+			OwnerSubjectID: "user:" + successor.ID,
+			Status:         "active",
+			StorageKey:     "prj_import_two",
+			HeadCommitID:   "cmt_two",
+			HeadCommitNo:   1,
+			CreatedAt:      200,
+			UpdatedAt:      200,
+		},
+	}
+	if err := db.ImportProjects(ctx, imported); err != nil {
+		t.Fatalf("import projects: %v", err)
+	}
+	got, err := db.ProjectByID(ctx, imported[0].ID)
+	if err != nil {
+		t.Fatalf("project by id after import: %v", err)
+	}
+	if got == nil || got.Name != imported[0].Name || got.StorageKey != imported[0].StorageKey ||
+		got.HeadCommitNo != imported[0].HeadCommitNo || got.FileCount != imported[0].FileCount ||
+		got.Color != imported[0].Color {
+		t.Fatalf("imported project mismatch: %#v", got)
+	}
+
+	if err := db.UpdateProjectColor(ctx, imported[0].ID, "amber"); err != nil {
+		t.Fatalf("update project color: %v", err)
+	}
+	got, err = db.ProjectByID(ctx, imported[0].ID)
+	if err != nil {
+		t.Fatalf("project by id after color: %v", err)
+	}
+	if got == nil || got.Color != "amber" {
+		t.Fatalf("project color after update: %#v", got)
+	}
+	if err := db.UpdateProjectStatus(ctx, imported[0].ID, "archived"); err != nil {
+		t.Fatalf("archive imported project: %v", err)
+	}
+	got, err = db.ProjectByID(ctx, imported[0].ID)
+	if err != nil {
+		t.Fatalf("project by id after archive: %v", err)
+	}
+	if got == nil || got.Status != "archived" {
+		t.Fatalf("project status after archive: %#v", got)
+	}
+	if err := db.UpdateProjectStatus(ctx, imported[0].ID, "active"); err != nil {
+		t.Fatalf("unarchive imported project: %v", err)
+	}
+	if err := db.UpdateProjectStatus(ctx, imported[0].ID, "deleted"); err == nil {
+		t.Fatal("invalid project status should fail")
+	}
+
+	if err := db.UpsertMember(ctx, imported[0].ID, viewer.ID, "viewer", "user:"+owner.ID); err != nil {
+		t.Fatalf("seed viewer member: %v", err)
+	}
+	if err := db.UpsertMember(ctx, imported[1].ID, owner.ID, "viewer", "user:"+successor.ID); err != nil {
+		t.Fatalf("seed owner visibility member: %v", err)
+	}
+	visible, err := db.ListAllVisibleProjects(ctx, owner.ID, "user:"+owner.ID, false)
+	if err != nil {
+		t.Fatalf("list all visible for owner: %v", err)
+	}
+	if len(visible) != 2 {
+		t.Fatalf("owner visible projects=%#v, want two imported projects", visible)
+	}
+	adminVisible, err := db.ListAllVisibleProjects(ctx, admin.ID, "user:"+admin.ID, true)
+	if err != nil {
+		t.Fatalf("list all visible for admin: %v", err)
+	}
+	if len(adminVisible) != 2 || adminVisible[0].MyAccessLevel != "admin" || adminVisible[1].MyAccessLevel != "admin" {
+		t.Fatalf("admin all visible mismatch: %#v", adminVisible)
+	}
+
+	if err := db.TransferProjectOwner(ctx, imported[0].ID, successor.ID, "user:"+successor.ID,
+		owner.ID, "user:"+owner.ID, "user:"+admin.ID, true); err != nil {
+		t.Fatalf("transfer imported project: %v", err)
+	}
+	transferred, err := db.ProjectByID(ctx, imported[0].ID)
+	if err != nil {
+		t.Fatalf("project after transfer: %v", err)
+	}
+	if transferred == nil || transferred.OwnerUserID != successor.ID || transferred.OwnerSubjectID != "user:"+successor.ID ||
+		transferred.MemberCount != 2 {
+		t.Fatalf("transferred project mismatch: %#v", transferred)
+	}
+	oldOwnerMember, err := db.MemberForSubject(ctx, imported[0].ID, "user:"+owner.ID)
+	if err != nil {
+		t.Fatalf("old owner member after transfer: %v", err)
+	}
+	if oldOwnerMember == nil || oldOwnerMember.AccessLevel != "editor" || oldOwnerMember.UserID != owner.ID {
+		t.Fatalf("old owner editor member mismatch: %#v", oldOwnerMember)
+	}
+}
+
 func mustCreateUser(t *testing.T, db *database.DB, email, role string) database.User {
 	t.Helper()
 	user, err := db.CreateUser(context.Background(), database.CreateUserInput{

@@ -143,3 +143,51 @@ func TestAuthServiceDeletesAccessTokensByUserWithOptionalKeep(t *testing.T) {
 		t.Fatalf("revoke empty session should be no-op: %v", err)
 	}
 }
+
+func TestAuthServiceRejectsExpiredDisabledAndStoreErrorSessions(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "auth-errors@example.com",
+		Password:    "AuthErrors123!",
+		DisplayName: "Auth Errors",
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	redis := redisstore.NewMemoryStore()
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+
+	if err := db.CreateRefreshToken(ctx, user.ID, auth.TokenHash("expired-refresh"), database.NowMS()-1); err != nil {
+		t.Fatalf("create expired refresh: %v", err)
+	}
+	if _, _, err := svc.RotateRefresh(ctx, "expired-refresh"); !errors.Is(err, auth.ErrInvalidRefresh) {
+		t.Fatalf("expired refresh error=%v, want ErrInvalidRefresh", err)
+	}
+
+	session, err := svc.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("issue session: %v", err)
+	}
+	if err := db.UpdateUserStatus(ctx, user.ID, "disabled"); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+	if _, _, err := svc.RotateRefresh(ctx, session.RefreshToken); !errors.Is(err, auth.ErrInvalidRefresh) {
+		t.Fatalf("disabled refresh error=%v, want ErrInvalidRefresh", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, session.AccessToken); err != nil || ok {
+		t.Fatalf("disabled actor ok=%v err=%v, want unauthenticated", ok, err)
+	}
+
+	cacheErr := errors.New("redis down")
+	redis.Err = cacheErr
+	if _, err := svc.IssueSession(ctx, user.ID); !errors.Is(err, cacheErr) {
+		t.Fatalf("issue session redis error=%v, want cache error", err)
+	}
+	if err := svc.RevokeSession(ctx, session.AccessToken, ""); !errors.Is(err, cacheErr) {
+		t.Fatalf("revoke access redis error=%v, want cache error", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, session.AccessToken); !errors.Is(err, cacheErr) || ok {
+		t.Fatalf("actor redis error ok=%v err=%v, want cache error", ok, err)
+	}
+}

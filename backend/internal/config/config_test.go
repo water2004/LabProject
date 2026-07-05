@@ -73,3 +73,75 @@ redis:
 		t.Fatal("SecureCookies should be overridden by env")
 	}
 }
+
+func TestFromEnvNormalizesAndIgnoresInvalidDurations(t *testing.T) {
+	t.Setenv("PUBLIC_URL", "https://lab.example///")
+	t.Setenv("HTTP_ADDR", ":7000")
+	t.Setenv("STORAGE_DIR", "env-storage")
+	t.Setenv("SEARCH_INDEX_DIR", "env-search")
+	t.Setenv("REDIS_DB", "-1")
+	t.Setenv("ACCESS_TOKEN_MINUTES", "0")
+	t.Setenv("SESSION_DURATION_HOURS", "bad")
+	t.Setenv("AUTH_CACHE_TTL_SECONDS", "-5")
+	t.Setenv("SECURE_COOKIES", "1")
+
+	cfg := FromEnv()
+	if cfg.PublicURL != "https://lab.example" || cfg.HTTPAddr != ":7000" {
+		t.Fatalf("env public/http mismatch: %#v", cfg)
+	}
+	if cfg.StorageDir != "env-storage" || cfg.SearchIndexDir != "env-search" {
+		t.Fatalf("env storage/search mismatch: %#v", cfg)
+	}
+	if cfg.RedisDB != Defaults().RedisDB || cfg.AccessDuration != Defaults().AccessDuration ||
+		cfg.SessionDuration != Defaults().SessionDuration || cfg.AuthCacheTTL != Defaults().AuthCacheTTL {
+		t.Fatalf("invalid numeric env should keep defaults: %#v", cfg)
+	}
+	if !cfg.SecureCookies {
+		t.Fatal("secure cookies should accept 1")
+	}
+}
+
+func TestLoadReturnsInvalidYAMLAndConfigPathFallbacks(t *testing.T) {
+	dir := t.TempDir()
+	badPath := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(badPath, []byte("server: ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_FILE", badPath)
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid yaml should fail")
+	}
+
+	t.Setenv("CONFIG_FILE", "")
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(cwd); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := configPath(); got != "config.yaml" {
+		t.Fatalf("missing configPath=%q, want config.yaml", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("server:\n  http_addr: ':7777'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := configPath(); got != "config.yaml" {
+		t.Fatalf("local configPath=%q, want config.yaml", got)
+	}
+	child := filepath.Join(dir, "child")
+	if err := os.Mkdir(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(child); err != nil {
+		t.Fatal(err)
+	}
+	if got := configPath(); got != "../config.yaml" {
+		t.Fatalf("parent configPath=%q, want ../config.yaml", got)
+	}
+}

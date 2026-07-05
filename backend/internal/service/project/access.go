@@ -7,6 +7,19 @@ import (
 	"labproject/backend/internal/permission"
 )
 
+type accessCheck func(permission.Actor, string) bool
+
+func (s Service) projectWithAccess(ctx context.Context, actor permission.Actor, projectID string, allowed accessCheck) (database.Project, error) {
+	project, err := s.Project(ctx, actor, projectID)
+	if err != nil {
+		return database.Project{}, err
+	}
+	if !allowed(actor, project.MyAccessLevel) {
+		return database.Project{}, permission.ErrForbidden
+	}
+	return project, nil
+}
+
 func (s Service) accessLevel(ctx context.Context, actor permission.Actor, project database.Project) (string, error) {
 	if actor.Has("project.read.any") {
 		return "admin", nil
@@ -60,4 +73,14 @@ func (s Service) canUploadFile(actor permission.Actor, level string) bool {
 	return actor.Has("project_file.upload.any") ||
 		(level == "owner" && actor.Has("project_file.upload.owned")) ||
 		(level == "editor" && actor.Has("project_file.upload.assigned"))
+}
+
+func (s Service) canReadMembers(actor permission.Actor, level string) bool {
+	return actor.Has("project_share.read.any") ||
+		(level == "owner" && actor.Has("project_share.read.owned"))
+}
+
+func (s Service) canManageMembers(actor permission.Actor, level string) bool {
+	return actor.Has("project_share.manage.any") ||
+		(level == "owner" && actor.Has("project_share.manage.owned"))
 }

@@ -1,7 +1,10 @@
 package project
 
 import (
+	"context"
+
 	"labproject/backend/internal/database"
+	"labproject/backend/internal/permission"
 	"labproject/backend/internal/projectstore"
 )
 
@@ -15,4 +18,16 @@ func (s Service) projectFilePath(project database.Project, storedName string) st
 
 func (s Service) openProjectStore(project database.Project) (*projectstore.Store, error) {
 	return projectstore.Open(s.projectSQLitePath(project))
+}
+
+func (s Service) projectStoreWithAccess(ctx context.Context, actor permission.Actor, projectID string, allowed accessCheck) (database.Project, *projectstore.Store, error) {
+	project, err := s.projectWithAccess(ctx, actor, projectID, allowed)
+	if err != nil {
+		return database.Project{}, nil, err
+	}
+	store, err := s.openProjectStore(project)
+	if err != nil {
+		return database.Project{}, nil, err
+	}
+	return project, store, nil
 }

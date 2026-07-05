@@ -14,14 +14,7 @@ import (
 )
 
 func (s Service) HeadDocument(ctx context.Context, actor permission.Actor, projectID string) (projectstore.Commit, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return projectstore.Commit{}, err
-	}
-	if !s.canReadDocument(actor, project.MyAccessLevel) {
-		return projectstore.Commit{}, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	_, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canReadDocument)
 	if err != nil {
 		return projectstore.Commit{}, err
 	}
@@ -30,14 +23,7 @@ func (s Service) HeadDocument(ctx context.Context, actor permission.Actor, proje
 }
 
 func (s Service) Draft(ctx context.Context, actor permission.Actor, projectID string) (*projectstore.Draft, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if !s.canReadDocument(actor, project.MyAccessLevel) {
-		return nil, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	_, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canReadDocument)
 	if err != nil {
 		return nil, err
 	}
@@ -46,16 +32,9 @@ func (s Service) Draft(ctx context.Context, actor permission.Actor, projectID st
 }
 
 func (s Service) DiscardDraft(ctx context.Context, actor permission.Actor, projectID string) error {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return err
-	}
 	// Draft is per-subject, so anyone who was allowed to save one can drop it;
 	// the same edit permission gates that.
-	if !s.canEditDocument(actor, project.MyAccessLevel) {
-		return permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	_, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canEditDocument)
 	if err != nil {
 		return err
 	}
@@ -64,12 +43,9 @@ func (s Service) DiscardDraft(ctx context.Context, actor permission.Actor, proje
 }
 
 func (s Service) SaveDraft(ctx context.Context, actor permission.Actor, projectID string, input CommitInput) (projectstore.Draft, error) {
-	project, err := s.Project(ctx, actor, projectID)
+	project, err := s.projectWithAccess(ctx, actor, projectID, s.canEditDocument)
 	if err != nil {
 		return projectstore.Draft{}, err
-	}
-	if !s.canEditDocument(actor, project.MyAccessLevel) {
-		return projectstore.Draft{}, permission.ErrForbidden
 	}
 	if strings.TrimSpace(input.BaseCommitID) == "" {
 		return projectstore.Draft{}, util.HTTPError{Status: http.StatusBadRequest, Detail: "base_commit_id required"}
@@ -83,14 +59,7 @@ func (s Service) SaveDraft(ctx context.Context, actor permission.Actor, projectI
 }
 
 func (s Service) Commit(ctx context.Context, actor permission.Actor, projectID string, input CommitInput) (projectstore.Commit, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return projectstore.Commit{}, err
-	}
-	if !s.canEditDocument(actor, project.MyAccessLevel) {
-		return projectstore.Commit{}, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	project, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canEditDocument)
 	if err != nil {
 		return projectstore.Commit{}, err
 	}
@@ -114,14 +83,7 @@ func (s Service) Commit(ctx context.Context, actor permission.Actor, projectID s
 }
 
 func (s Service) ListCommits(ctx context.Context, actor permission.Actor, projectID string, limit int, cursor *projectstore.CommitCursor) ([]projectstore.Commit, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if !s.canReadCommit(actor, project.MyAccessLevel) {
-		return nil, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	_, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canReadCommit)
 	if err != nil {
 		return nil, err
 	}
@@ -130,14 +92,7 @@ func (s Service) ListCommits(ctx context.Context, actor permission.Actor, projec
 }
 
 func (s Service) CommitByID(ctx context.Context, actor permission.Actor, projectID, commitID string) (projectstore.Commit, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return projectstore.Commit{}, err
-	}
-	if !s.canReadCommit(actor, project.MyAccessLevel) {
-		return projectstore.Commit{}, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	_, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canReadCommit)
 	if err != nil {
 		return projectstore.Commit{}, err
 	}
@@ -150,14 +105,7 @@ func (s Service) CommitByID(ctx context.Context, actor permission.Actor, project
 }
 
 func (s Service) Diff(ctx context.Context, actor permission.Actor, projectID, commitID, againstID string) (projectstore.DiffResult, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return projectstore.DiffResult{}, err
-	}
-	if !s.canReadCommit(actor, project.MyAccessLevel) {
-		return projectstore.DiffResult{}, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	_, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canReadCommit)
 	if err != nil {
 		return projectstore.DiffResult{}, err
 	}
@@ -166,14 +114,7 @@ func (s Service) Diff(ctx context.Context, actor permission.Actor, projectID, co
 }
 
 func (s Service) Rollback(ctx context.Context, actor permission.Actor, projectID, targetCommitID string, input CommitInput) (projectstore.Commit, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return projectstore.Commit{}, err
-	}
-	if !s.canRollback(actor, project.MyAccessLevel) {
-		return projectstore.Commit{}, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	project, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canRollback)
 	if err != nil {
 		return projectstore.Commit{}, err
 	}

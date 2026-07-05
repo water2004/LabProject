@@ -23,25 +23,12 @@ import (
 // without doing any actual upload work — used by handlers to reject
 // unauthorized uploads before the multipart body is buffered.
 func (s Service) CheckCanUpload(ctx context.Context, actor permission.Actor, projectID string) error {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return err
-	}
-	if !s.canUploadFile(actor, project.MyAccessLevel) {
-		return permission.ErrForbidden
-	}
-	return nil
+	_, err := s.projectWithAccess(ctx, actor, projectID, s.canUploadFile)
+	return err
 }
 
 func (s Service) ListFiles(ctx context.Context, actor permission.Actor, projectID string, limit int, cursor *projectstore.FileCursor) ([]projectstore.FileRecord, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if !s.canReadFile(actor, project.MyAccessLevel) {
-		return nil, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	_, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canReadFile)
 	if err != nil {
 		return nil, err
 	}
@@ -50,12 +37,9 @@ func (s Service) ListFiles(ctx context.Context, actor permission.Actor, projectI
 }
 
 func (s Service) UploadFile(ctx context.Context, actor permission.Actor, projectID, originalName, mimeType string, reader io.Reader) (projectstore.FileRecord, error) {
-	project, err := s.Project(ctx, actor, projectID)
+	project, err := s.projectWithAccess(ctx, actor, projectID, s.canUploadFile)
 	if err != nil {
 		return projectstore.FileRecord{}, err
-	}
-	if !s.canUploadFile(actor, project.MyAccessLevel) {
-		return projectstore.FileRecord{}, permission.ErrForbidden
 	}
 	fileID := util.NewID("fil")
 	safeName := safeFileName(originalName)
@@ -124,14 +108,7 @@ func (s Service) UploadFile(ctx context.Context, actor permission.Actor, project
 }
 
 func (s Service) File(ctx context.Context, actor permission.Actor, projectID, fileID string) (database.Project, projectstore.FileRecord, error) {
-	project, err := s.Project(ctx, actor, projectID)
-	if err != nil {
-		return database.Project{}, projectstore.FileRecord{}, err
-	}
-	if !s.canReadFile(actor, project.MyAccessLevel) {
-		return database.Project{}, projectstore.FileRecord{}, permission.ErrForbidden
-	}
-	store, err := s.openProjectStore(project)
+	project, store, err := s.projectStoreWithAccess(ctx, actor, projectID, s.canReadFile)
 	if err != nil {
 		return database.Project{}, projectstore.FileRecord{}, err
 	}

@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 
+	"labproject/backend/internal/projectstore"
 	"labproject/backend/internal/testutil"
 )
 
@@ -484,9 +486,59 @@ func TestHTTPDatabaseFailureBranchesAfterAuthCache(t *testing.T) {
 	})
 	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/admin/users", http.StatusInternalServerError, nil)
 	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/users/me", http.StatusInternalServerError, nil)
+	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/users/search?q=db-failure", http.StatusInternalServerError, nil)
+	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/users/"+me.ID+"/avatar", http.StatusInternalServerError, nil)
+	doMultipartUpload(t, admin, server.URL+"/v1/users/me/avatar", "file", "avatar.png", pngBytesHTTP(t), http.StatusInternalServerError, nil)
+	expectStatusT(t, admin, http.MethodDelete, server.URL+"/v1/users/me/avatar", http.StatusInternalServerError, nil)
 	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/projects", http.StatusInternalServerError, nil)
 	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/search?q=db-failure", http.StatusInternalServerError, nil)
 	expectStatusT(t, admin, http.MethodPost, server.URL+"/v1/auth/logout", http.StatusInternalServerError, map[string]string{})
+}
+
+func TestHTTPProjectStoreFailureBranches(t *testing.T) {
+	_, handler, cfg := testutil.NewTestHandler(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	transport := server.Client().Transport
+
+	admin := newTestClient(t, transport)
+	setupAdminViaAPI(t, admin, server.URL, "Store Failure Admin", "store.failure.admin@example.com", "StoreFailure123!")
+	createLeaderViaAPI(t, admin, server.URL, "Store Failure Owner", "store.failure.owner@example.com")
+	owner := newTestClient(t, transport)
+	loginViaAPI(t, owner, server.URL, "store.failure.owner@example.com", "Leader123!")
+
+	var created apiProject
+	postJSONT(t, owner, server.URL+"/v1/projects", map[string]string{
+		"name":             "Store Failure Project",
+		"initial_markdown": "# Store Failure\n",
+	}, http.StatusCreated, &created)
+	var members struct {
+		Items []apiMember `json:"items"`
+	}
+	getJSONT(t, owner, server.URL+"/v1/projects/"+created.ID+"/members", http.StatusOK, &members)
+	if len(members.Items) != 0 {
+		t.Fatalf("new project members=%#v, want empty", members.Items)
+	}
+
+	projectRoot := projectstore.ProjectRoot(cfg.StorageDir, created.ID)
+	if err := os.RemoveAll(projectRoot); err != nil {
+		t.Fatalf("remove project root: %v", err)
+	}
+	if err := os.WriteFile(projectRoot, []byte("blocks sqlite"), 0o644); err != nil {
+		t.Fatalf("write blocking project root: %v", err)
+	}
+
+	expectStatusT(t, owner, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/draft", http.StatusInternalServerError, nil)
+	expectStatusT(t, owner, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/commits", http.StatusInternalServerError, nil)
+	expectStatusT(t, owner, http.MethodPost, server.URL+"/v1/projects/"+created.ID+"/commits/"+created.HeadCommitID+"/rollback", http.StatusInternalServerError, map[string]string{
+		"base_commit_id": created.HeadCommitID,
+	})
+	expectStatusT(t, owner, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/files", http.StatusInternalServerError, nil)
+	expectStatusT(t, owner, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/files/fil_missing/download", http.StatusInternalServerError, nil)
+	expectJSONDetailT(t, owner, http.MethodPatch, server.URL+"/v1/projects/"+created.ID+"/members/user:"+created.OwnerUserID, map[string]string{
+		"user_id":      "usr_missing",
+		"access_level": "viewer",
+	}, http.StatusInternalServerError, "internal server error")
 }
 
 type apiUserWithAvatar struct {

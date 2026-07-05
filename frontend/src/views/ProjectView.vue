@@ -322,7 +322,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, markRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, markRaw, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -337,11 +337,12 @@ import ProjectFilesPanel from '@/components/project/ProjectFilesPanel.vue'
 import ProjectMembersPanel from '@/components/project/ProjectMembersPanel.vue'
 import UserSearchSelect from '@/components/common/UserSearchSelect.vue'
 import {
-  addMember, commitDocument, discardDraft, getCommitDiff, getDocument, getDraft, getProject,
-  listCommits, listFiles, listMembers, revokeMember, rollbackCommit, saveDraft, transferProjectOwner,
+  addMember, commitDocument, discardDraft, getDocument, getDraft, getProject,
+  revokeMember, rollbackCommit, saveDraft, transferProjectOwner,
   updateMember, updateProjectColor, updateProjectStatus, uploadFile,
   type Commit, type Project, type ProjectFile, type ProjectMember, type UserSummary,
 } from '@/api'
+import { useProjectCommits, useProjectFiles, useProjectMembers } from '@/composables/useProjectDetailData'
 import { useSession } from '@/session'
 import { PROJECT_COLORS } from '@/util/projectColor'
 
@@ -352,24 +353,36 @@ const head = ref<Commit | null>(null)
 const markdown = ref('')
 const originalMarkdown = ref('')
 const commitMessage = ref('')
-const commits = ref<Commit[]>([])
-const commitsCursor = ref('')
-const commitsHasNext = ref(false)
-const commitsLoadingMore = ref(false)
-const COMMITS_PAGE_SIZE = 30
-
-const files = ref<ProjectFile[]>([])
-const filesCursor = ref('')
-const filesHasNext = ref(false)
-const filesLoadingMore = ref(false)
-const FILES_PAGE_SIZE = 30
+const {
+  commits,
+  commitsHasNext,
+  commitsLoadingMore,
+  selectedCommitId,
+  selectedCommit,
+  currentDiff,
+  diffLoading,
+  reloadCommits,
+  loadMoreCommits,
+  selectCommit,
+  clearSelectedCommit,
+} = useProjectCommits(projectId)
+const {
+  files,
+  filesHasNext,
+  filesLoadingMore,
+  reloadFiles,
+  loadMoreFiles,
+} = useProjectFiles(projectId)
+const {
+  members,
+  reloadMembers,
+} = useProjectMembers(projectId)
 interface UploadJob {
   id: number
   name: string
   status: 'uploading' | 'done' | 'error'
 }
 const uploadQueue = ref<UploadJob[]>([])
-const members = ref<ProjectMember[]>([])
 const tab = ref('document')
 const mode = ref<'read' | 'edit'>('read')
 const hasDraftOnLoad = ref(false) // whether the initial load found a server draft
@@ -406,10 +419,6 @@ const rollbackTarget = ref<Commit | null>(null)
 const rolling = ref(false)
 
 const previewFileRecord = ref<ProjectFile | null>(null)
-
-const selectedCommitId = ref<string | null>(null)
-const currentDiff = ref<any>(null)
-const diffLoading = ref(false)
 
 const hasChanges = computed(() => markdown.value !== originalMarkdown.value)
 const canEditDocument = computed(() => {
@@ -482,10 +491,6 @@ const draftTooltip = computed(() => {
   return `最近保存：${new Date(draftSavedAt.value).toLocaleString('zh-CN')}`
 })
 
-const selectedCommit = computed(() =>
-  commits.value.find((c) => c.id === selectedCommitId.value) || null,
-)
-
 const tabs = [
   { label: '文档', value: 'document', icon: markRaw(EditPen) },
   { label: '历史', value: 'commits', icon: markRaw(More) },
@@ -494,12 +499,6 @@ const tabs = [
 ]
 
 onMounted(load)
-
-// Reload diff when selection changes.
-watch(selectedCommitId, async (id) => {
-  if (!id) { currentDiff.value = null; return }
-  await loadDiff(id)
-})
 
 async function load() {
   project.value = await getProject(projectId.value)
@@ -527,57 +526,8 @@ async function loadSecondary() {
   await Promise.all([
     reloadCommits(),
     reloadFiles(),
+    reloadMembers(),
   ])
-  try { members.value = await listMembers(projectId.value) } catch { members.value = [] }
-}
-
-async function reloadCommits() {
-  const page = await listCommits(projectId.value, { limit: COMMITS_PAGE_SIZE })
-  commits.value = page.items
-  commitsCursor.value = page.next_cursor
-  commitsHasNext.value = page.has_next
-  if (commits.value.length && !selectedCommitId.value) {
-    selectedCommitId.value = commits.value[0].id
-  }
-}
-
-async function loadMoreCommits() {
-  if (!commitsHasNext.value || commitsLoadingMore.value) return
-  commitsLoadingMore.value = true
-  try {
-    const page = await listCommits(projectId.value, {
-      limit: COMMITS_PAGE_SIZE,
-      cursor: commitsCursor.value,
-    })
-    commits.value = [...commits.value, ...page.items]
-    commitsCursor.value = page.next_cursor
-    commitsHasNext.value = page.has_next
-  } finally {
-    commitsLoadingMore.value = false
-  }
-}
-
-async function reloadFiles() {
-  const page = await listFiles(projectId.value, { limit: FILES_PAGE_SIZE })
-  files.value = page.items
-  filesCursor.value = page.next_cursor
-  filesHasNext.value = page.has_next
-}
-
-async function loadMoreFiles() {
-  if (!filesHasNext.value || filesLoadingMore.value) return
-  filesLoadingMore.value = true
-  try {
-    const page = await listFiles(projectId.value, {
-      limit: FILES_PAGE_SIZE,
-      cursor: filesCursor.value,
-    })
-    files.value = [...files.value, ...page.items]
-    filesCursor.value = page.next_cursor
-    filesHasNext.value = page.has_next
-  } finally {
-    filesLoadingMore.value = false
-  }
 }
 
 function accessLabel(level?: string) {
@@ -815,22 +765,6 @@ async function doDiscardDraft() {
   }
 }
 
-function selectCommit(commit: Commit) {
-  selectedCommitId.value = commit.id
-}
-
-async function loadDiff(commitId: string) {
-  diffLoading.value = true
-  try {
-    const commit = commits.value.find((c) => c.id === commitId)
-    currentDiff.value = await getCommitDiff(projectId.value, commitId, commit?.parent_commit_id || undefined)
-  } catch {
-    currentDiff.value = null
-  } finally {
-    diffLoading.value = false
-  }
-}
-
 function confirmRollback(commit: Commit) {
   rollbackTarget.value = commit
   rollbackDialog.value = true
@@ -848,7 +782,7 @@ async function doRollback() {
     hasDraftOnLoad.value = false
     ElMessage.success('已回滚为新版本')
     rollbackDialog.value = false
-    selectedCommitId.value = null
+    clearSelectedCommit()
     await loadSecondary()
     tab.value = 'document'
     mode.value = 'read'
@@ -901,7 +835,7 @@ async function submitMember() {
     await addMember(projectId.value, picked.id, memberAccess.value)
     ElMessage.success(`已添加 ${picked.display_name}`)
     pickedNewMember.value = null
-    members.value = await listMembers(projectId.value)
+    await reloadMembers()
   } catch (err: any) {
     const detail = err?.response?.data?.error || ''
     ElMessage.error(detail ? `添加失败：${detail}` : '添加失败')
@@ -919,7 +853,7 @@ async function changeMemberAccess(m: ProjectMember, level: 'viewer' | 'editor') 
   } catch {
     ElMessage.error('更新失败')
     // Refetch to resync the row that just flickered.
-    members.value = await listMembers(projectId.value)
+    await reloadMembers()
   }
 }
 

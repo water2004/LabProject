@@ -183,94 +183,21 @@
 
     <!-- Members tab -->
     <div v-show="tab === 'members'">
-      <div v-if="canManageMembers" class="card p-4 mb-4">
-        <div class="flex items-end gap-3 flex-wrap">
-          <div class="flex-1 min-w-[240px]">
-            <label class="text-xs text-[var(--color-text-secondary)] mb-1 block">添加成员</label>
-            <UserSearchSelect
-              v-model="pickedNewMember"
-              :exclude-user-ids="excludedForMemberSearch"
-              placeholder="输入姓名或邮箱搜索用户"
-              class="w-full"
-              @select="onPickNewMember"
-            />
-          </div>
-          <div>
-            <label class="text-xs text-[var(--color-text-secondary)] mb-1 block">权限</label>
-            <el-select v-model="memberAccess" class="!w-32">
-              <el-option label="只读" value="viewer" />
-              <el-option label="可编辑" value="editor" />
-            </el-select>
-          </div>
-          <el-button type="primary" :disabled="!pickedNewMember" @click="submitMember">
-            <el-icon class="mr-1"><Plus /></el-icon>添加
-          </el-button>
-        </div>
-      </div>
-      <div v-else class="card p-4 mb-4 text-sm text-[var(--color-text-secondary)]">
-        仅负责人和管理员可以管理成员。
-      </div>
-
-      <!-- Owner row is shown separately so the transfer action lives close
-           to them and their role is obvious in the list. -->
-      <div v-if="project" class="space-y-2">
-        <div class="card p-4 flex items-center gap-3">
-          <Avatar :name="project.owner_display_name" :seed="project.owner_subject_id || project.owner_user_id" :src="project.owner_avatar_url" :size="36" />
-          <div class="flex-1 min-w-0">
-            <div class="text-sm font-medium text-[var(--color-text)] truncate">
-              {{ project.owner_display_name }}
-              <span v-if="project.owner_user_id === currentUserId" class="text-xs text-[var(--color-text-tertiary)] ml-1">(我)</span>
-            </div>
-            <div class="text-xs text-[var(--color-text-tertiary)] mt-0.5">负责人</div>
-          </div>
-          <span class="badge badge-accent">负责人</span>
-          <el-button
-            v-if="canTransferOwner"
-            plain
-            size="small"
-            @click="openTransferDialog"
-          >
-            <el-icon class="mr-1"><Switch /></el-icon>转让
-          </el-button>
-        </div>
-        <div v-for="m in members" :key="m.subject_id"
-             class="card p-4 flex items-center gap-3">
-          <Avatar :name="m.display_name" :seed="m.subject_id" :src="m.avatar_url" :size="36" />
-          <div class="flex-1 min-w-0">
-            <div class="text-sm font-medium text-[var(--color-text)] truncate">
-              {{ m.display_name }}
-              <span v-if="m.user_id === currentUserId" class="text-xs text-[var(--color-text-tertiary)] ml-1">(我)</span>
-            </div>
-            <div class="text-xs text-[var(--color-text-tertiary)] mt-0.5">
-              添加于 {{ formatDate(m.created_at) }}
-            </div>
-          </div>
-          <template v-if="canManageMembers">
-            <el-select
-              :model-value="m.access_level"
-              class="!w-28"
-              @update:model-value="(v: string) => changeMemberAccess(m, v as 'viewer' | 'editor')"
-            >
-              <el-option label="只读" value="viewer" />
-              <el-option label="可编辑" value="editor" />
-            </el-select>
-            <el-button
-              plain
-              size="small"
-              type="danger"
-              @click="revokeMemberRow(m)"
-            >
-              <el-icon><Delete /></el-icon>
-            </el-button>
-          </template>
-          <span v-else class="badge" :class="m.access_level === 'editor' ? 'badge-success' : 'badge-neutral'">
-            {{ m.access_level === 'editor' ? '可编辑' : '只读' }}
-          </span>
-        </div>
-        <div v-if="!members.length" class="card p-8 text-center text-sm text-[var(--color-text-tertiary)]">
-          暂无其他成员
-        </div>
-      </div>
+      <ProjectMembersPanel
+        v-model:picked-new-member="pickedNewMember"
+        v-model:member-access="memberAccess"
+        :project="project"
+        :members="members"
+        :can-manage="canManageMembers"
+        :can-transfer-owner="canTransferOwner"
+        :current-user-id="currentUserId"
+        :excluded-for-member-search="excludedForMemberSearch"
+        @pick-new-member="onPickNewMember"
+        @add-member="submitMember"
+        @change-access="changeMemberAccess"
+        @revoke="revokeMemberRow"
+        @transfer-owner="openTransferDialog"
+      />
     </div>
 
     <!-- Commit dialog -->
@@ -399,7 +326,7 @@ import { computed, defineAsyncComponent, markRaw, onBeforeUnmount, onMounted, re
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
-  ArrowLeft, Check, Plus, Delete, View, InfoFilled, Box, FolderOpened,
+  ArrowLeft, Check, Delete, View, InfoFilled, Box, FolderOpened,
   EditPen, More, Files, Document, Switch, Brush,
 } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
@@ -407,7 +334,7 @@ import PageTabs from '@/components/layout/PageTabs.vue'
 import DiffPane from '@/components/project/DiffPane.vue'
 import FilePreview from '@/components/project/FilePreview.vue'
 import ProjectFilesPanel from '@/components/project/ProjectFilesPanel.vue'
-import Avatar from '@/components/common/Avatar.vue'
+import ProjectMembersPanel from '@/components/project/ProjectMembersPanel.vue'
 import UserSearchSelect from '@/components/common/UserSearchSelect.vue'
 import {
   addMember, commitDocument, discardDraft, getCommitDiff, getDocument, getDraft, getProject,
@@ -1006,8 +933,4 @@ async function revokeMemberRow(m: ProjectMember) {
   }
 }
 
-function formatDate(ms: number) {
-  if (!ms) return ''
-  return new Date(ms).toLocaleDateString('zh-CN')
-}
 </script>

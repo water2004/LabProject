@@ -1,4 +1,4 @@
-package integration
+package httpapi_test
 
 import (
 	"context"
@@ -60,8 +60,8 @@ func TestAdminSetupAndLeaderManagement(t *testing.T) {
 	}
 
 	var refresh struct {
-		OK        bool   `json:"ok"`
-		ExpiresAt int64  `json:"expires_at"`
+		OK          bool   `json:"ok"`
+		ExpiresAt   int64  `json:"expires_at"`
 		AccessToken string `json:"access_token"`
 	}
 	oldRefreshCookie := refreshTokenFromJar(t, admin, server.URL)
@@ -267,4 +267,3 @@ func tokenHash(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
-

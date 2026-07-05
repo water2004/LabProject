@@ -140,6 +140,58 @@ func TestUserServiceAvatarFileResolvesStoredPath(t *testing.T) {
 	}
 }
 
+func TestUserServicePropagatesAuthStoreErrorsAfterDatabaseWrites(t *testing.T) {
+	ctx := context.Background()
+	svc, db, redis := newTrackedUserService(t)
+	cacheErr := errors.New("auth cache unavailable")
+
+	updateUser := createUserServiceAccount(t, db, "auth-error-update@example.com", "Auth Error Update", database.RoleProjectLeader)
+	nextName := "Updated Despite Cache Error"
+	redis.Err = cacheErr
+	if _, err := svc.UpdateOwnAccount(ctx, updateUser.ID, nil, &nextName); !errors.Is(err, cacheErr) {
+		t.Fatalf("update account auth error=%v, want cache error", err)
+	}
+	redis.Err = nil
+	updated, err := db.UserByID(ctx, updateUser.ID)
+	if err != nil {
+		t.Fatalf("read user after update auth error: %v", err)
+	}
+	if updated == nil || updated.DisplayName != nextName {
+		t.Fatalf("database update should have committed before cache error: %#v", updated)
+	}
+
+	passwordUser := createUserServiceAccount(t, db, "auth-error-password@example.com", "Auth Error Password", database.RoleProjectLeader)
+	session, err := svc.Auth.IssueSession(ctx, passwordUser.ID)
+	if err != nil {
+		t.Fatalf("issue session before password error: %v", err)
+	}
+	redis.Err = cacheErr
+	if err := svc.ChangeOwnPassword(ctx, passwordUser.ID, "Password123!", "Changed123!", session.AccessToken, session.RefreshToken); !errors.Is(err, cacheErr) {
+		t.Fatalf("change password auth error=%v, want cache error", err)
+	}
+	redis.Err = nil
+	if got, err := db.AuthenticateUser(ctx, passwordUser.Email, "Changed123!"); err != nil || got == nil {
+		t.Fatalf("password should have changed before cache error: user=%#v err=%v", got, err)
+	}
+
+	statusUser := createUserServiceAccount(t, db, "auth-error-status@example.com", "Auth Error Status", database.RoleProjectLeader)
+	redis.Err = cacheErr
+	if err := svc.UpdateStatus(ctx, statusUser.ID, "active"); !errors.Is(err, cacheErr) {
+		t.Fatalf("update active status auth error=%v, want cache error", err)
+	}
+	redis.Err = nil
+
+	resetUser := createUserServiceAccount(t, db, "auth-error-reset@example.com", "Auth Error Reset", database.RoleProjectLeader)
+	redis.Err = cacheErr
+	if err := svc.ResetPassword(ctx, resetUser.ID, "Reset123!"); !errors.Is(err, cacheErr) {
+		t.Fatalf("reset password auth error=%v, want cache error", err)
+	}
+	redis.Err = nil
+	if got, err := db.AuthenticateUser(ctx, resetUser.Email, "Reset123!"); err != nil || got == nil {
+		t.Fatalf("reset password should have committed before cache error: user=%#v err=%v", got, err)
+	}
+}
+
 func newTrackedUserService(t *testing.T) (usersvc.Service, *database.DB, *redisstore.MemoryStore) {
 	t.Helper()
 	db, cfg := testutil.NewTestDB(t)

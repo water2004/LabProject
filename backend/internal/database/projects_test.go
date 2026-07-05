@@ -71,6 +71,23 @@ func TestProjectsListVisibilityMembersCountsAndEventsExactly(t *testing.T) {
 	if len(adminVisible) != 2 || adminVisible[0].OwnerDisplayName == "" || adminVisible[0].MyAccessLevel != "admin" || adminVisible[1].MyAccessLevel != "admin" {
 		t.Fatalf("admin visible projects mismatch: %#v", adminVisible)
 	}
+	adminFirstPage, err := db.ListVisibleProjects(ctx, admin.ID, "user:"+admin.ID, true, 1, nil)
+	if err != nil {
+		t.Fatalf("list admin first page: %v", err)
+	}
+	if len(adminFirstPage) != 1 || adminFirstPage[0].ID != otherProject.ID {
+		t.Fatalf("admin first page=%#v, want newest other project", adminFirstPage)
+	}
+	adminSecondPage, err := db.ListVisibleProjects(ctx, admin.ID, "user:"+admin.ID, true, 1, &database.ProjectCursor{
+		UpdatedAt: adminFirstPage[0].UpdatedAt,
+		ID:        adminFirstPage[0].ID,
+	})
+	if err != nil {
+		t.Fatalf("list admin second page: %v", err)
+	}
+	if len(adminSecondPage) != 1 || adminSecondPage[0].ID != ownerProject.ID {
+		t.Fatalf("admin second page=%#v, want owner project", adminSecondPage)
+	}
 
 	if err := db.UpsertMember(ctx, ownerProject.ID, viewer.ID, "viewer", "user:"+owner.ID); err != nil {
 		t.Fatalf("share project: %v", err)

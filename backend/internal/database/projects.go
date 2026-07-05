@@ -204,77 +204,32 @@ func (db *DB) ListAllVisibleProjects(ctx context.Context, userID, subjectID stri
 // ordered by updated_at DESC. Pass a non-nil cursor to fetch the page after
 // that item.
 func (db *DB) ListVisibleProjects(ctx context.Context, userID, subjectID string, includeAny bool, limit int, cursor *ProjectCursor) ([]Project, error) {
-	// Cursor filter appended in-line so the two query shapes below stay
-	// as close as possible to what they used to be.
 	var (
-		rows pgx.Rows
-		err  error
+		cursorUpdatedAt any
+		cursorID        any
 	)
-	if includeAny {
-		if cursor != nil {
-			rows, err = db.pool.Query(ctx, `
-				SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-				       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
-				       p.created_at,p.updated_at,
-				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level,
-				       u.avatar_path,p.color
-				FROM projects p
-				JOIN users u ON u.id=p.owner_user_id
-				WHERE (p.updated_at,p.id) < ($3,$4)
-				ORDER BY p.updated_at DESC, p.id DESC
-				LIMIT $2
-			`, userID, limit, cursor.UpdatedAt, cursor.ID)
-		} else {
-			rows, err = db.pool.Query(ctx, `
-				SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-				       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
-				       p.created_at,p.updated_at,
-				       CASE WHEN p.owner_user_id=$1 THEN 'owner' ELSE 'admin' END AS access_level,
-				       u.avatar_path,p.color
-				FROM projects p
-				JOIN users u ON u.id=p.owner_user_id
-				ORDER BY p.updated_at DESC, p.id DESC
-				LIMIT $2
-			`, userID, limit)
-		}
-	} else {
-		if cursor != nil {
-			rows, err = db.pool.Query(ctx, `
-				SELECT DISTINCT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-				       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
-				       p.created_at,p.updated_at,
-				       CASE
-				         WHEN p.owner_user_id=$1 THEN 'owner'
-				         ELSE pm.access_level
-				       END AS access_level,
-				       u.avatar_path,p.color
-				FROM projects p
-				JOIN users u ON u.id=p.owner_user_id
-				LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.subject_id=$2 AND pm.status='active'
-				WHERE (p.owner_user_id=$1 OR pm.subject_id IS NOT NULL)
-				  AND (p.updated_at,p.id) < ($4,$5)
-				ORDER BY p.updated_at DESC, p.id DESC
-				LIMIT $3
-			`, userID, subjectID, limit, cursor.UpdatedAt, cursor.ID)
-		} else {
-			rows, err = db.pool.Query(ctx, `
-				SELECT DISTINCT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
-				       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
-				       p.created_at,p.updated_at,
-				       CASE
-				         WHEN p.owner_user_id=$1 THEN 'owner'
-				         ELSE pm.access_level
-				       END AS access_level,
-				       u.avatar_path,p.color
-				FROM projects p
-				JOIN users u ON u.id=p.owner_user_id
-				LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.subject_id=$2 AND pm.status='active'
-				WHERE p.owner_user_id=$1 OR pm.subject_id IS NOT NULL
-				ORDER BY p.updated_at DESC, p.id DESC
-				LIMIT $3
-			`, userID, subjectID, limit)
-		}
+	if cursor != nil {
+		cursorUpdatedAt = cursor.UpdatedAt
+		cursorID = cursor.ID
 	}
+	rows, err := db.pool.Query(ctx, `
+		SELECT p.id,p.name,p.description,p.owner_user_id,p.owner_subject_id,u.display_name,p.status,
+		       p.storage_key,p.head_commit_id,p.head_commit_no,p.file_count,p.member_count,
+		       p.created_at,p.updated_at,
+		       CASE
+		         WHEN p.owner_user_id=$1 THEN 'owner'
+		         WHEN $3::boolean THEN 'admin'
+		         ELSE pm.access_level
+		       END AS access_level,
+		       u.avatar_path,p.color
+		FROM projects p
+		JOIN users u ON u.id=p.owner_user_id
+		LEFT JOIN project_members pm ON pm.project_id=p.id AND pm.subject_id=$2 AND pm.status='active'
+		WHERE ($3::boolean OR p.owner_user_id=$1 OR pm.subject_id IS NOT NULL)
+		  AND ($4::bigint IS NULL OR (p.updated_at,p.id) < ($4::bigint,$5::text))
+		ORDER BY p.updated_at DESC, p.id DESC
+		LIMIT $6
+	`, userID, subjectID, includeAny, cursorUpdatedAt, cursorID, limit)
 	if err != nil {
 		return nil, err
 	}

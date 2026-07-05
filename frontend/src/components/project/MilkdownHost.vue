@@ -36,8 +36,8 @@
           </div>
         </div>
       </el-popover>
-      <span class="text-xs text-[var(--color-text-tertiary)] ml-1 hidden sm:inline">
-        输入 / 插入代码块、公式、图片…选中文字弹出格式工具栏
+      <span class="text-xs text-[var(--color-text-tertiary)] ml-1 hidden md:inline">
+        输入 / 插入块 · Ctrl/⌘+Enter 在下方插入新行（Shift 在上方）
       </span>
       <div class="flex-1" />
       <button
@@ -65,13 +65,56 @@ import { Milkdown, useEditor } from '@milkdown/vue'
 import { Crepe } from '@milkdown/crepe'
 import { editorViewCtx } from '@milkdown/kit/core'
 import { listenerCtx } from '@milkdown/kit/plugin/listener'
-import { callCommand, replaceAll } from '@milkdown/kit/utils'
+import { callCommand, replaceAll, $prose } from '@milkdown/kit/utils'
 import { insertTableCommand } from '@milkdown/kit/preset/gfm'
+import { keymap } from '@milkdown/kit/prose/keymap'
+import { TextSelection, type Command } from '@milkdown/kit/prose/state'
 import { languages } from '@codemirror/language-data'
+import { LanguageDescription } from '@codemirror/language'
 import { EditorView } from '@codemirror/view'
 import { EditPen, Grid } from '@element-plus/icons-vue'
 import { uploadFile } from '@/api'
-import { renderMermaid } from './mermaidPreview'
+import { renderMermaidAsync } from './mermaidPreview'
+
+// @codemirror/language-data has no mermaid entry, so it never appears in the
+// code-block language picker or the slash menu. Register a description for it
+// (highlight with the markdown grammar as a reasonable filler) so users can
+// pick "mermaid" — which is exactly the language our renderPreview renders.
+const mermaidLang = LanguageDescription.of({
+  name: 'mermaid',
+  alias: ['mmd'],
+  load: () => import('@codemirror/lang-markdown').then((m) => m.markdown()),
+})
+const codeLanguages = [mermaidLang, ...languages]
+
+// Insert an empty paragraph adjacent to the current top-level block and move
+// the cursor into it. This is the reliable "escape hatch" for adding a line
+// between/around atomic blocks (code, table, image, math, mermaid) where the
+// gap cursor is fiddly to hit. `after=false` inserts above, true inserts below.
+function insertAdjacentParagraph(after: boolean): Command {
+  return (state, dispatch) => {
+    const { $from } = state.selection
+    // Depth-1 is the top-level block; use the doc position just before/after it.
+    const blockPos = after ? $from.after(1) : $from.before(1)
+    const para = state.schema.nodes.paragraph.createAndFill()
+    if (para == null) return false
+    if (dispatch) {
+      const tr = state.tr.insert(blockPos, para)
+      // Cursor lands inside the new paragraph (blockPos + 1 for `after`; for
+      // the "above" case the same position maps into the inserted node).
+      const sel = TextSelection.create(tr.doc, blockPos + 1)
+      dispatch(tr.setSelection(sel).scrollIntoView())
+    }
+    return true
+  }
+}
+
+const blockBreakKeymap = $prose(() =>
+  keymap({
+    'Mod-Enter': insertAdjacentParagraph(true),
+    'Mod-Shift-Enter': insertAdjacentParagraph(false),
+  }),
+)
 
 const props = defineProps<{
   modelValue: string
@@ -127,22 +170,29 @@ const { get } = useEditor((root) => {
         },
       },
       [Crepe.Feature.CodeMirror]: {
-        languages,
+        languages: codeLanguages,
         theme: cmTheme,
-        // Render ```mermaid fenced blocks as live diagrams. Any other language
-        // returns null → plain code preview. Mermaid stays standard markdown.
-        renderPreview: (language: string, content: string) => {
-          if (language?.toLowerCase() !== 'mermaid' || !content.trim()) return null
-          return renderMermaid(content)
+        // Render ```mermaid fenced blocks as live diagrams. Returning undefined
+        // puts the preview into async mode (loading placeholder) until the
+        // apply callback delivers the SVG. Non-mermaid → null (plain code, no
+        // preview). Mermaid stays a standard ```mermaid fenced block in md.
+        renderPreview: (language: string, content: string, apply) => {
+          if (language?.toLowerCase() !== 'mermaid') return null
+          if (!content.trim()) return null
+          renderMermaidAsync(content, apply)
+          return undefined
         },
         // In readonly (read mode) show the rendered diagram, not the source.
         previewOnlyByDefault: true,
       },
     },
   })
-  if (props.readonly) crepe.setReadonly(true)
-  // Only editable instances emit changes back to the model.
-  if (!props.readonly) {
+  if (props.readonly) {
+    crepe.setReadonly(true)
+  } else {
+    // Escape-hatch keymap for inserting lines around atomic blocks.
+    crepe.editor.use(blockBreakKeymap)
+    // Only editable instances emit changes back to the model.
     crepe.on((listener) => {
       listener.markdownUpdated((_ctx, markdown) => {
         lastEmitted = markdown

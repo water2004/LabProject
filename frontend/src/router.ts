@@ -26,12 +26,20 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (to.path === '/login') return true
+  let user
   try {
-    await loadCurrentUser()
-    return true
+    user = await loadCurrentUser()
   } catch {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
+  // Admins have no personal "my projects" — their projects landing IS the
+  // whole-site project-management view. Redirect the exact list path only, so
+  // project detail (/dashboard/projects/:id) still opens normally for them.
+  const isAdmin = user.permissions.includes('project.read.any')
+  if (isAdmin && to.path === '/dashboard/projects') {
+    return { path: '/admin/projects' }
+  }
+  return true
 })
 
 export default router

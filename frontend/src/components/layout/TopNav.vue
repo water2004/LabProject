@@ -11,7 +11,7 @@
 
         <!-- Desktop nav -->
         <nav class="hidden md:flex items-center gap-1 ml-2">
-          <router-link to="/dashboard/projects" class="nav-link">项目</router-link>
+          <router-link :to="projectsHome" class="nav-link">项目</router-link>
           <router-link to="/dashboard/search" class="nav-link">搜索</router-link>
           <el-dropdown v-if="canUseAdmin" trigger="hover" placement="bottom-start">
             <button type="button" class="nav-link inline-flex items-center gap-1 cursor-pointer border-0 bg-transparent">
@@ -20,10 +20,6 @@
             </button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="go('/admin/projects')">
-                  <el-icon><Folder /></el-icon>
-                  <span>项目管理</span>
-                </el-dropdown-item>
                 <el-dropdown-item @click="go('/admin/users')">
                   <el-icon><User /></el-icon>
                   <span>用户管理</span>
@@ -63,12 +59,11 @@
           <div class="text-base font-semibold">LabProject</div>
         </div>
         <nav class="flex-1 p-2 space-y-1">
-          <router-link to="/dashboard/projects" class="nav-link block" @click="mobileOpen = false">项目</router-link>
+          <router-link :to="projectsHome" class="nav-link block" @click="mobileOpen = false">项目</router-link>
           <router-link to="/dashboard/search" class="nav-link block" @click="mobileOpen = false">搜索</router-link>
           <router-link to="/dashboard/profile" class="nav-link block" @click="mobileOpen = false">个人账号</router-link>
           <template v-if="canUseAdmin">
             <div class="text-[11px] text-[var(--color-text-tertiary)] px-3 mt-3 mb-1 uppercase tracking-wider">管理</div>
-            <router-link to="/admin/projects" class="nav-link block" @click="mobileOpen = false">项目管理</router-link>
             <router-link to="/admin/users" class="nav-link block" @click="mobileOpen = false">用户管理</router-link>
             <router-link to="/admin/backup" class="nav-link block" @click="mobileOpen = false">备份恢复</router-link>
           </template>
@@ -88,7 +83,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowDown, Folder, User, Download, Menu } from '@element-plus/icons-vue'
+import { ArrowDown, User, Download, Menu } from '@element-plus/icons-vue'
 import { useSession } from '@/session'
 import ThemeToggle from '@/components/theme/ThemeToggle.vue'
 import UserMenu from '@/components/layout/UserMenu.vue'
@@ -103,6 +98,14 @@ const canUseAdmin = computed(() =>
       ['project.read.any', 'user.read.any', 'project_backup.export.any'].includes(p),
     ),
   ),
+)
+
+// For admins the "项目" tab IS the management view — they have no personal
+// project list. Everyone else lands on their own /dashboard/projects.
+const projectsHome = computed(() =>
+  me.value?.permissions.includes('project.read.any')
+    ? '/admin/projects'
+    : '/dashboard/projects',
 )
 
 onMounted(async () => {

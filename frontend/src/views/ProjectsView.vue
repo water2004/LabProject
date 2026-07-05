@@ -34,7 +34,7 @@
 
     <!-- Grid -->
     <div v-loading="loading" class="min-h-[300px]">
-      <div v-if="filteredProjects.length" class="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3">
+      <div v-if="filteredProjects.length" class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         <ProjectCard
           v-for="project in filteredProjects"
           :key="project.id"

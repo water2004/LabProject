@@ -2,15 +2,20 @@ package project_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"labproject/backend/internal/database"
 	"labproject/backend/internal/permission"
 	"labproject/backend/internal/projectstore"
+	"labproject/backend/internal/search"
 	"labproject/backend/internal/service/project"
 	"labproject/backend/internal/testutil"
 	"labproject/backend/internal/util"
@@ -163,6 +168,367 @@ func TestProjectServiceTransferOwnerReassignsAndOptionallyKeepsOldOwnerAsEditor(
 	}
 }
 
+func TestProjectServiceDocumentsDraftHistoryAndRollback(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createProjectTestUser(t, db, "docs-owner@example.com")
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir}
+
+	created, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Document Flow",
+		Description:     "history and rollback",
+		InitialMarkdown: "# Lab\nalpha\n",
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	head, err := svc.HeadDocument(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("head document: %v", err)
+	}
+	if head.CommitNo != 1 || head.ContentMarkdown != "# Lab\nalpha\n" {
+		t.Fatalf("initial head mismatch: %#v", head)
+	}
+
+	draft, err := svc.Draft(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("draft before save: %v", err)
+	}
+	if draft != nil {
+		t.Fatalf("draft before save=%#v, want nil", draft)
+	}
+	if _, err := svc.SaveDraft(ctx, actorFor(owner), created.ID, project.CommitInput{
+		ContentMarkdown: "# bad draft\n",
+	}); !isProjectHTTPError(err, http.StatusBadRequest, "base_commit_id required") {
+		t.Fatalf("save draft without base error=%v, want base_commit_id required", err)
+	}
+	savedDraft, err := svc.SaveDraft(ctx, actorFor(owner), created.ID, project.CommitInput{
+		BaseCommitID:    head.ID,
+		ContentMarkdown: "# Lab\nalpha draft\n",
+	})
+	if err != nil {
+		t.Fatalf("save draft: %v", err)
+	}
+	if !savedDraft.Dirty || savedDraft.BaseCommitID != head.ID || savedDraft.ContentHash != projectstore.ContentHash(savedDraft.ContentMarkdown) {
+		t.Fatalf("saved draft mismatch: %#v", savedDraft)
+	}
+	readDraft, err := svc.Draft(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("read draft: %v", err)
+	}
+	if readDraft == nil || readDraft.ContentMarkdown != savedDraft.ContentMarkdown || !readDraft.Dirty {
+		t.Fatalf("stored draft mismatch: %#v", readDraft)
+	}
+	if err := svc.DiscardDraft(ctx, actorFor(owner), created.ID); err != nil {
+		t.Fatalf("discard draft: %v", err)
+	}
+	readDraft, err = svc.Draft(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("read draft after discard: %v", err)
+	}
+	if readDraft != nil {
+		t.Fatalf("draft after discard=%#v, want nil", readDraft)
+	}
+
+	second, err := svc.Commit(ctx, actorFor(owner), created.ID, project.CommitInput{
+		BaseCommitID:    head.ID,
+		ContentMarkdown: "# Lab\nalpha\nbeta\n",
+		Message:         "add beta",
+	})
+	if err != nil {
+		t.Fatalf("commit second: %v", err)
+	}
+	if second.CommitNo != 2 || second.ParentCommitID != head.ID || second.Message != "add beta" {
+		t.Fatalf("second commit mismatch: %#v", second)
+	}
+	if _, err := svc.Commit(ctx, actorFor(owner), created.ID, project.CommitInput{
+		BaseCommitID:    head.ID,
+		ContentMarkdown: "# stale\n",
+		Message:         "stale edit",
+	}); !isProjectHTTPError(err, http.StatusConflict, "document commit conflict") {
+		t.Fatalf("stale commit error=%v, want 409 conflict", err)
+	}
+
+	firstPage, err := svc.ListCommits(ctx, actorFor(owner), created.ID, 1, nil)
+	if err != nil {
+		t.Fatalf("list first commits page: %v", err)
+	}
+	if len(firstPage) != 1 || firstPage[0].ID != second.ID || firstPage[0].CommitNo != second.CommitNo {
+		t.Fatalf("first commit page mismatch: %#v", firstPage)
+	}
+	secondPage, err := svc.ListCommits(ctx, actorFor(owner), created.ID, 10, &projectstore.CommitCursor{CommitNo: firstPage[0].CommitNo})
+	if err != nil {
+		t.Fatalf("list second commits page: %v", err)
+	}
+	if len(secondPage) != 1 || secondPage[0].ID != head.ID || secondPage[0].CommitNo != head.CommitNo {
+		t.Fatalf("second commit page mismatch: %#v", secondPage)
+	}
+	gotSecond, err := svc.CommitByID(ctx, actorFor(owner), created.ID, second.ID)
+	if err != nil {
+		t.Fatalf("commit by id: %v", err)
+	}
+	if gotSecond.ID != second.ID || gotSecond.ContentMarkdown != second.ContentMarkdown {
+		t.Fatalf("commit by id mismatch: %#v want %#v", gotSecond, second)
+	}
+	if _, err := svc.CommitByID(ctx, actorFor(owner), created.ID, "cmt_missing"); !isProjectHTTPError(err, http.StatusNotFound, "commit not found") {
+		t.Fatalf("missing commit error=%v, want not found", err)
+	}
+
+	diff, err := svc.Diff(ctx, actorFor(owner), created.ID, second.ID, "")
+	if err != nil {
+		t.Fatalf("diff: %v", err)
+	}
+	if diff.TargetCommitID != second.ID || diff.BaseCommitID != head.ID || !strings.Contains(diff.DiffUnified, "+beta") {
+		t.Fatalf("diff mismatch: %#v", diff)
+	}
+	if diff.Stats.LinesAdded != 1 || diff.Stats.LinesDeleted != 0 {
+		t.Fatalf("diff stats=%#v, want one inserted line", diff.Stats)
+	}
+
+	rollback, err := svc.Rollback(ctx, actorFor(owner), created.ID, head.ID, project.CommitInput{
+		BaseCommitID: second.ID,
+	})
+	if err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if rollback.CommitNo != 3 || rollback.ParentCommitID != second.ID || rollback.ContentMarkdown != head.ContentMarkdown {
+		t.Fatalf("rollback mismatch: %#v", rollback)
+	}
+	afterRollback, err := svc.HeadDocument(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("head after rollback: %v", err)
+	}
+	if afterRollback.ID != rollback.ID || afterRollback.ContentMarkdown != head.ContentMarkdown {
+		t.Fatalf("head after rollback mismatch: %#v", afterRollback)
+	}
+}
+
+func TestProjectServiceFilesMembersAndMetadata(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createProjectTestUser(t, db, "files-owner@example.com")
+	viewer := createProjectTestUser(t, db, "files-viewer@example.com")
+	stranger := createProjectTestUser(t, db, "files-stranger@example.com")
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir}
+
+	created, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Files Metadata",
+		Description:     "files and members",
+		InitialMarkdown: "# Files\n",
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	projects, err := svc.ListProjects(ctx, actorFor(owner), 10, nil)
+	if err != nil {
+		t.Fatalf("list projects: %v", err)
+	}
+	if len(projects) != 1 || projects[0].ID != created.ID || projects[0].MyAccessLevel != "owner" {
+		t.Fatalf("list projects mismatch: %#v", projects)
+	}
+	if _, err := svc.ListProjects(ctx, actorWithoutProjectPermissions(owner), 10, nil); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("list projects without permissions error=%v, want ErrForbidden", err)
+	}
+	if err := svc.CheckCanUpload(ctx, actorFor(owner), created.ID); err != nil {
+		t.Fatalf("owner check can upload: %v", err)
+	}
+
+	payload := "sample payload\nline two\n"
+	uploaded, err := svc.UploadFile(ctx, actorFor(owner), created.ID, `..\raw report?.txt`, "text/plain", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("upload file: %v", err)
+	}
+	if uploaded.OriginalName != `..\raw report?.txt` ||
+		!strings.HasPrefix(uploaded.StoredName, uploaded.ID+"-") ||
+		!strings.HasSuffix(uploaded.StoredName, "raw_report_.txt") ||
+		uploaded.RelativePath != projectstore.FileRelativePath(uploaded.StoredName) ||
+		uploaded.SizeBytes != int64(len(payload)) ||
+		uploaded.SHA256 != sha256Hex(payload) ||
+		uploaded.UploaderSubjectID != actorFor(owner).SubjectID {
+		t.Fatalf("uploaded file mismatch: %#v", uploaded)
+	}
+	storedBytes, err := os.ReadFile(projectstore.FilePath(cfg.StorageDir, created.StorageKey, uploaded.StoredName))
+	if err != nil {
+		t.Fatalf("read stored upload: %v", err)
+	}
+	if string(storedBytes) != payload {
+		t.Fatalf("stored upload=%q, want original payload", string(storedBytes))
+	}
+	files, err := svc.ListFiles(ctx, actorFor(owner), created.ID, 0, nil)
+	if err != nil {
+		t.Fatalf("list files: %v", err)
+	}
+	if len(files) != 1 || files[0] != uploaded {
+		t.Fatalf("list files mismatch: %#v", files)
+	}
+	gotProject, gotFile, err := svc.File(ctx, actorFor(owner), created.ID, uploaded.ID)
+	if err != nil {
+		t.Fatalf("file by id: %v", err)
+	}
+	if gotProject.ID != created.ID || gotFile != uploaded {
+		t.Fatalf("file lookup got project=%#v file=%#v", gotProject, gotFile)
+	}
+	if _, _, err := svc.File(ctx, actorFor(owner), created.ID, "fil_missing"); !isProjectHTTPError(err, http.StatusNotFound, "file not found") {
+		t.Fatalf("missing file error=%v, want not found", err)
+	}
+
+	members, err := svc.ListMembers(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("list members before share: %v", err)
+	}
+	if len(members) != 0 {
+		t.Fatalf("members before share=%#v, want empty", members)
+	}
+	if err := svc.UpsertMember(ctx, actorFor(owner), created.ID, project.MemberInput{
+		UserID:      viewer.ID,
+		AccessLevel: "owner",
+	}); !isProjectHTTPError(err, http.StatusBadRequest, "access_level must be viewer or editor") {
+		t.Fatalf("invalid member access error=%v, want bad request", err)
+	}
+	if err := svc.UpsertMember(ctx, actorFor(owner), created.ID, project.MemberInput{
+		UserID:      viewer.ID,
+		AccessLevel: "viewer",
+	}); err != nil {
+		t.Fatalf("share viewer: %v", err)
+	}
+	members, err = svc.ListMembers(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("list members after share: %v", err)
+	}
+	if len(members) != 1 || members[0].UserID != viewer.ID || members[0].AccessLevel != "viewer" ||
+		members[0].GrantedBySubjectID != actorFor(owner).SubjectID {
+		t.Fatalf("members after share mismatch: %#v", members)
+	}
+	if err := svc.CheckCanUpload(ctx, actorFor(viewer), created.ID); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("viewer upload check error=%v, want ErrForbidden", err)
+	}
+	viewerFiles, err := svc.ListFiles(ctx, actorFor(viewer), created.ID, 10, nil)
+	if err != nil {
+		t.Fatalf("viewer list files: %v", err)
+	}
+	if len(viewerFiles) != 1 || viewerFiles[0].ID != uploaded.ID {
+		t.Fatalf("viewer files mismatch: %#v", viewerFiles)
+	}
+	if _, _, err := svc.File(ctx, actorFor(viewer), created.ID, uploaded.ID); err != nil {
+		t.Fatalf("viewer file by id: %v", err)
+	}
+	if err := svc.RevokeMember(ctx, actorFor(owner), created.ID, actorFor(viewer).SubjectID); err != nil {
+		t.Fatalf("revoke member: %v", err)
+	}
+	members, err = svc.ListMembers(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("list members after revoke: %v", err)
+	}
+	if len(members) != 0 {
+		t.Fatalf("members after revoke=%#v, want empty", members)
+	}
+	if _, err := svc.Project(ctx, actorFor(viewer), created.ID); !isHTTPNotFound(err) {
+		t.Fatalf("viewer project after revoke error=%v, want not found", err)
+	}
+
+	if err := svc.SetProjectColor(ctx, actorFor(owner), created.ID, "teal"); err != nil {
+		t.Fatalf("set color: %v", err)
+	}
+	colored, err := svc.Project(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("project after color: %v", err)
+	}
+	if colored.Color != "teal" {
+		t.Fatalf("project color=%q, want teal", colored.Color)
+	}
+	if err := svc.SetProjectColor(ctx, actorFor(owner), created.ID, "ultraviolet"); !isProjectHTTPError(err, http.StatusBadRequest, "invalid color") {
+		t.Fatalf("invalid color error=%v, want bad request", err)
+	}
+	if err := svc.SetProjectColor(ctx, actorFor(stranger), created.ID, "blue"); !isHTTPNotFound(err) {
+		t.Fatalf("stranger set color error=%v, want project not found", err)
+	}
+	if err := svc.SetProjectStatus(ctx, actorFor(owner), created.ID, "archived"); err != nil {
+		t.Fatalf("archive project: %v", err)
+	}
+	archived, err := svc.Project(ctx, actorFor(owner), created.ID)
+	if err != nil {
+		t.Fatalf("project after archive: %v", err)
+	}
+	if archived.Status != "archived" {
+		t.Fatalf("archived project status=%q, want archived", archived.Status)
+	}
+	if err := svc.SetProjectStatus(ctx, actorFor(owner), created.ID, "deleted"); !isProjectHTTPError(err, http.StatusBadRequest, "status must be 'active' or 'archived'") {
+		t.Fatalf("invalid status error=%v, want bad request", err)
+	}
+	if err := svc.SetProjectStatus(ctx, actorFor(owner), created.ID, "active"); err != nil {
+		t.Fatalf("unarchive project: %v", err)
+	}
+}
+
+func TestProjectServiceSearchFiltersVisibilityAndReindexes(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createProjectTestUser(t, db, "search-owner@example.com")
+	stranger := createProjectTestUser(t, db, "search-stranger@example.com")
+
+	indexed, err := search.Open(filepath.Join(t.TempDir(), "indexed.bleve"))
+	if err != nil {
+		t.Fatalf("open indexed search: %v", err)
+	}
+	defer indexed.Close()
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir, SearchIndex: indexed}
+	created, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Spectral Assay",
+		Description:     "searchable",
+		InitialMarkdown: "# Spectral Assay\nprivate peptide sample\n",
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+
+	empty, err := svc.Search(ctx, actorFor(owner), "   ")
+	if err != nil {
+		t.Fatalf("empty search: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("empty search results=%#v, want empty", empty)
+	}
+	ownerResults, err := svc.Search(ctx, actorFor(owner), "peptide")
+	if err != nil {
+		t.Fatalf("owner search: %v", err)
+	}
+	if len(ownerResults) != 1 || ownerResults[0].ProjectID != created.ID || ownerResults[0].ProjectName != created.Name {
+		t.Fatalf("owner search mismatch: %#v", ownerResults)
+	}
+	strangerResults, err := svc.Search(ctx, actorFor(stranger), "peptide")
+	if err != nil {
+		t.Fatalf("stranger search: %v", err)
+	}
+	if len(strangerResults) != 0 {
+		t.Fatalf("stranger search results=%#v, want visibility-filtered empty", strangerResults)
+	}
+	noIndexSvc := project.Service{DB: db, StorageDir: cfg.StorageDir}
+	noIndexResults, err := noIndexSvc.Search(ctx, actorFor(owner), "peptide")
+	if err != nil {
+		t.Fatalf("search without index: %v", err)
+	}
+	if len(noIndexResults) != 0 {
+		t.Fatalf("search without index results=%#v, want empty", noIndexResults)
+	}
+	if _, err := svc.Search(ctx, actorWithoutProjectPermissions(owner), "peptide"); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("search without permissions error=%v, want ErrForbidden", err)
+	}
+
+	reindex, err := search.Open(filepath.Join(t.TempDir(), "reindex.bleve"))
+	if err != nil {
+		t.Fatalf("open empty search index: %v", err)
+	}
+	defer reindex.Close()
+	reindexSvc := project.Service{DB: db, StorageDir: cfg.StorageDir, SearchIndex: reindex}
+	reindexedResults, err := reindexSvc.Search(ctx, actorFor(owner), "peptide")
+	if err != nil {
+		t.Fatalf("search through empty index reindex: %v", err)
+	}
+	if len(reindexedResults) != 1 || reindexedResults[0].ProjectID != created.ID {
+		t.Fatalf("reindexed search mismatch: %#v", reindexedResults)
+	}
+}
+
 func TestCreateProjectCleansStorageWhenPostgresCreateFails(t *testing.T) {
 	ctx := context.Background()
 	db, cfg := testutil.NewTestDB(t)
@@ -279,7 +645,24 @@ func actorFor(user database.User) permission.Actor {
 	return permission.NewActor(user.ID, user.Permissions)
 }
 
+func actorWithoutProjectPermissions(user database.User) permission.Actor {
+	return permission.Actor{
+		UserID:      user.ID,
+		SubjectID:   "user:" + user.ID,
+		Permissions: map[string]bool{},
+	}
+}
+
 func isHTTPNotFound(err error) bool {
+	return isProjectHTTPError(err, http.StatusNotFound, "project not found")
+}
+
+func isProjectHTTPError(err error, status int, detail string) bool {
 	var httpErr util.HTTPError
-	return errors.As(err, &httpErr) && httpErr.Status == 404 && httpErr.Detail == "project not found"
+	return errors.As(err, &httpErr) && httpErr.Status == status && httpErr.Detail == detail
+}
+
+func sha256Hex(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }

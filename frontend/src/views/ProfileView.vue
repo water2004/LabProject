@@ -2,16 +2,17 @@
   <AppShell>
     <!-- Header with avatar -->
     <div class="mb-6 flex items-center gap-4">
-      <!-- Avatar with hover overlay to change it -->
+      <!-- Avatar with hover overlay to change it. Fixed 64px block so the
+           button matches the avatar circle exactly (no baseline gap / ellipse). -->
       <button
         type="button"
-        class="relative group rounded-full focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:ring-offset-2 focus:ring-offset-[var(--color-bg)]"
+        class="relative block w-16 h-16 shrink-0 rounded-full leading-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-bg)]"
         :title="me?.avatar_url ? '更换头像' : '上传头像'"
         @click="pickAvatar"
       >
         <Avatar :name="me?.display_name" :seed="me?.id" :src="me?.avatar_url" :size="64" />
         <span
-          class="absolute inset-0 rounded-full bg-black/45 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+          class="absolute inset-0 rounded-full bg-black/45 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity"
           :class="{ '!opacity-100': uploadingAvatar }"
         >
           <el-icon :size="18" class="text-white">
@@ -87,6 +88,14 @@
         </el-form>
       </section>
     </div>
+
+    <!-- Circular crop dialog -->
+    <AvatarCropper
+      v-if="cropFile"
+      :file="cropFile"
+      @cancel="cropFile = null"
+      @cropped="onCropped"
+    />
   </AppShell>
 </template>
 
@@ -96,6 +105,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh, Camera, Loading } from '@element-plus/icons-vue'
 import AppShell from '@/components/AppShell.vue'
 import Avatar from '@/components/common/Avatar.vue'
+import AvatarCropper from '@/components/common/AvatarCropper.vue'
 import { changeMyPassword, deleteMyAvatar, refreshAuth, updateMe, uploadMyAvatar, type User } from '@/api'
 import { loadCurrentUser, setCurrentUser } from '@/session'
 
@@ -106,6 +116,8 @@ const refreshing = ref(false)
 const uploadingAvatar = ref(false)
 const removingAvatar = ref(false)
 const avatarInput = ref<HTMLInputElement | null>(null)
+// The file chosen for cropping; non-null shows the cropper dialog.
+const cropFile = ref<File | Blob | null>(null)
 const profileForm = reactive({ display_name: '', email: '' })
 const passwordForm = reactive({ current_password: '', new_password: '' })
 
@@ -159,7 +171,7 @@ function pickAvatar() {
   avatarInput.value?.click()
 }
 
-async function onAvatarSelected(event: Event) {
+function onAvatarSelected(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   // Reset the input immediately so selecting the same file again re-triggers change.
@@ -173,9 +185,16 @@ async function onAvatarSelected(event: Event) {
     ElMessage.error('图片不能超过 5 MB')
     return
   }
+  // Hand off to the cropper — upload happens after the user confirms a circle.
+  cropFile.value = file
+}
+
+// Receives the cropped circular PNG from the cropper and uploads it.
+async function onCropped(blob: Blob) {
+  cropFile.value = null
   uploadingAvatar.value = true
   try {
-    const updated = await uploadMyAvatar(file)
+    const updated = await uploadMyAvatar(blob, 'avatar.png')
     me.value = updated
     setCurrentUser(updated)
     ElMessage.success('头像已更新')

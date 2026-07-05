@@ -148,6 +148,77 @@ func TestBackupImportRejectsInvalidZipWithoutDatabasePollution(t *testing.T) {
 	assertProjectCount(t, db, 0)
 }
 
+func TestBackupImportRejectsPermissionStorageReaderManifestAndDatabaseFailures(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	admin := createBackupAdmin(t, db)
+	leader := createBackupLeader(t, db, "backup-import-denied@example.com")
+	svc := backup.Service{DB: db, StorageDir: cfg.StorageDir}
+
+	if _, err := svc.Import(ctx, actorForBackup(leader), bytes.NewReader([]byte("not used"))); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("import without permission error=%v, want ErrForbidden", err)
+	}
+
+	storageFile := filepath.Join(t.TempDir(), "storage-is-file")
+	if err := os.WriteFile(storageFile, []byte("not a directory"), 0o644); err != nil {
+		t.Fatalf("write storage file: %v", err)
+	}
+	if _, err := (backup.Service{DB: db, StorageDir: storageFile}).Import(ctx, actorForBackup(admin), bytes.NewReader([]byte("not used"))); err == nil {
+		t.Fatal("import with file storage root error=nil, want filesystem error")
+	}
+
+	readErr := errors.New("backup reader failed")
+	if _, err := svc.Import(ctx, actorForBackup(admin), backupFailingReader{err: readErr}); !errors.Is(err, readErr) {
+		t.Fatalf("import reader error=%v, want reader failure", err)
+	}
+
+	_, err := svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
+		"manifest.json":          "{",
+		"database/projects.json": []database.Project{},
+	})))
+	if err == nil {
+		t.Fatal("import with malformed manifest error=nil, want decode failure")
+	}
+
+	blankID := database.Project{
+		ID:             " ",
+		Name:           "Blank",
+		OwnerUserID:    admin.ID,
+		OwnerSubjectID: "user:" + admin.ID,
+		Status:         "active",
+		StorageKey:     "blank",
+		HeadCommitID:   "cmt_1",
+		HeadCommitNo:   1,
+		CreatedAt:      100,
+		UpdatedAt:      100,
+	}
+	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
+		"manifest.json":          map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json": []database.Project{blankID},
+	})))
+	assertHTTPError(t, err, http.StatusBadRequest, "invalid project id in backup")
+
+	dbFailure := blankID
+	dbFailure.ID = "prj_db_query_failure"
+	dbFailure.StorageKey = dbFailure.ID
+	db.Close()
+	_, err = svc.Import(ctx, actorForBackup(admin), bytes.NewReader(zipWithFiles(t, map[string]any{
+		"manifest.json":          map[string]any{"format": "lab-project-backup", "format_version": 1},
+		"database/projects.json": []database.Project{dbFailure},
+	})))
+	if err == nil {
+		t.Fatal("import with closed DB error=nil, want database failure")
+	}
+}
+
+type backupFailingReader struct {
+	err error
+}
+
+func (r backupFailingReader) Read([]byte) (int, error) {
+	return 0, r.err
+}
+
 func TestBackupImportRejectsInvalidManifestIDsDuplicatesExistingAndMissingFiles(t *testing.T) {
 	ctx := context.Background()
 	db, cfg := testutil.NewTestDB(t)

@@ -16,6 +16,9 @@ func TestCreateZipAndAddPathErrorBoundaries(t *testing.T) {
 	if _, err := (Service{StorageDir: storageFile}).createZip("bad-*.zip", Manifest{}, nil); err == nil {
 		t.Fatal("createZip with file storage root error=nil, want filesystem error")
 	}
+	if _, err := (Service{StorageDir: t.TempDir()}).createZip(filepath.Join("missing", "bad-*.zip"), Manifest{}, nil); err == nil {
+		t.Fatal("createZip with missing pattern parent error=nil, want temp file error")
+	}
 
 	var missing bytes.Buffer
 	zw := zip.NewWriter(&missing)

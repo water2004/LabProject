@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -347,6 +348,78 @@ func TestHTTPPaginationAccountAndAvatarValidationBranches(t *testing.T) {
 	if len(emptySearch.Items) != 0 {
 		t.Fatalf("empty search returned %#v", emptySearch.Items)
 	}
+}
+
+func TestHTTPRemainingRouteErrorsAndReadBranches(t *testing.T) {
+	_, freshHandler, _ := testutil.NewTestHandler(t)
+	freshServer := httptest.NewServer(freshHandler)
+	t.Cleanup(freshServer.Close)
+	fresh := newTestClient(t, freshServer.Client().Transport)
+	expectJSONDetailT(t, fresh, http.MethodPost, freshServer.URL+"/v1/setup/admin", map[string]string{
+		"display_name": "Bad Setup",
+		"email":        "bad-email",
+		"password":     "Setup123!",
+	}, http.StatusBadRequest, "invalid email")
+
+	db, handler, _ := testutil.NewTestHandler(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	transport := server.Client().Transport
+	admin := newTestClient(t, transport)
+	setupAdminViaAPI(t, admin, server.URL, "Remaining Admin", "remaining.admin@example.com", "RemainingAdmin123!")
+	createLeaderViaAPI(t, admin, server.URL, "Remaining Leader", "remaining.leader@example.com")
+	viewerUser := createLeaderViaAPI(t, admin, server.URL, "Remaining Viewer", "remaining.viewer@example.com")
+	ghostUser := createLeaderViaAPI(t, admin, server.URL, "Remaining Ghost", "remaining.ghost@example.com")
+
+	leader := newTestClient(t, transport)
+	loginViaAPI(t, leader, server.URL, "remaining.leader@example.com", "Leader123!")
+	viewer := newTestClient(t, transport)
+	loginViaAPI(t, viewer, server.URL, "remaining.viewer@example.com", "Leader123!")
+
+	expectJSONDetailT(t, leader, http.MethodGet, server.URL+"/v1/projects/prj_missing/document", nil, http.StatusNotFound, "project not found")
+	expectJSONDetailT(t, leader, http.MethodGet, server.URL+"/v1/projects/prj_missing/members", nil, http.StatusNotFound, "project not found")
+	expectJSONDetailT(t, leader, http.MethodGet, server.URL+"/v1/projects/prj_missing/export", nil, http.StatusNotFound, "project not found")
+	expectJSONDetailT(t, leader, http.MethodPost, server.URL+"/v1/admin/backups/export", nil, http.StatusForbidden, "permission denied")
+
+	var created apiProject
+	postJSONT(t, leader, server.URL+"/v1/projects", map[string]string{
+		"name":             "Remaining Project",
+		"initial_markdown": "# Remaining\n",
+	}, http.StatusCreated, &created)
+	var head apiCommit
+	getJSONT(t, leader, server.URL+"/v1/projects/"+created.ID+"/document", http.StatusOK, &head)
+	var draft apiDraft
+	putJSONT(t, leader, server.URL+"/v1/projects/"+created.ID+"/draft", map[string]string{
+		"base_commit_id":   head.ID,
+		"content_markdown": "# Remaining Draft\n",
+	}, http.StatusOK, &draft)
+	var gotDraft apiDraft
+	getJSONT(t, leader, server.URL+"/v1/projects/"+created.ID+"/draft", http.StatusOK, &gotDraft)
+	if gotDraft.BaseCommitID != head.ID || gotDraft.ContentMarkdown != "# Remaining Draft\n" {
+		t.Fatalf("read draft mismatch: %#v", gotDraft)
+	}
+	postJSONT(t, leader, server.URL+"/v1/projects/"+created.ID+"/members", map[string]string{
+		"user_id":      viewerUser.ID,
+		"access_level": "viewer",
+	}, http.StatusOK, nil)
+	expectJSONDetailT(t, viewer, http.MethodDelete, server.URL+"/v1/projects/"+created.ID+"/draft", nil, http.StatusForbidden, "permission denied")
+	expectJSONDetailT(t, viewer, http.MethodDelete, server.URL+"/v1/projects/"+created.ID+"/members/user:"+viewerUser.ID, nil, http.StatusForbidden, "permission denied")
+	expectStatusT(t, leader, http.MethodDelete, server.URL+"/v1/projects/"+created.ID+"/members/user:"+viewerUser.ID, http.StatusOK, nil)
+	expectJSONDetailT(t, viewer, http.MethodGet, server.URL+"/v1/projects/"+created.ID+"/members", nil, http.StatusNotFound, "project not found")
+
+	expectRawStatusT(t, admin, http.MethodPost, server.URL+"/v1/admin/users/"+viewerUser.ID+"/password", "{", http.StatusBadRequest)
+	expectJSONDetailT(t, admin, http.MethodPost, server.URL+"/v1/admin/users/usr_missing/password", map[string]string{
+		"password": "Missing123!",
+	}, http.StatusNotFound, "user not found")
+
+	ghost := newTestClient(t, transport)
+	loginViaAPI(t, ghost, server.URL, "remaining.ghost@example.com", "Leader123!")
+	var ghostMe apiUser
+	getJSONT(t, ghost, server.URL+"/v1/users/me", http.StatusOK, &ghostMe)
+	if _, err := db.Pool().Exec(context.Background(), `DELETE FROM users WHERE id=$1`, ghostUser.ID); err != nil {
+		t.Fatalf("delete ghost behind session: %v", err)
+	}
+	expectJSONDetailT(t, ghost, http.MethodGet, server.URL+"/v1/users/me", nil, http.StatusUnauthorized, "invalid session")
 }
 
 type apiUserWithAvatar struct {

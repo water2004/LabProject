@@ -93,17 +93,25 @@ const codeLanguages = [mermaidLang, ...languages]
 // gap cursor is fiddly to hit. `after=false` inserts above, true inserts below.
 function insertAdjacentParagraph(after: boolean): Command {
   return (state, dispatch) => {
-    const { $from } = state.selection
-    // Depth-1 is the top-level block; use the doc position just before/after it.
-    const blockPos = after ? $from.after(1) : $from.before(1)
+    const sel = state.selection
+    const { $from } = sel
+    // Find the position just before/after the top-level block. For a
+    // NodeSelection (e.g. a selected image or code block) $from.depth is 0, so
+    // $from.before(1)/after(1) would throw — use the selection's own edges,
+    // which already bracket the selected top-level node. For a text selection,
+    // depth ≥ 1, so use the depth-1 block boundaries.
+    let blockPos: number
+    if ($from.depth === 0) {
+      blockPos = after ? sel.to : sel.from
+    } else {
+      blockPos = after ? $from.after(1) : $from.before(1)
+    }
     const para = state.schema.nodes.paragraph.createAndFill()
     if (para == null) return false
     if (dispatch) {
       const tr = state.tr.insert(blockPos, para)
-      // Cursor lands inside the new paragraph (blockPos + 1 for `after`; for
-      // the "above" case the same position maps into the inserted node).
-      const sel = TextSelection.create(tr.doc, blockPos + 1)
-      dispatch(tr.setSelection(sel).scrollIntoView())
+      // Cursor lands inside the freshly inserted empty paragraph.
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, blockPos + 1)).scrollIntoView())
     }
     return true
   }

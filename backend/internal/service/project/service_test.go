@@ -460,6 +460,115 @@ func TestProjectServiceFilesMembersAndMetadata(t *testing.T) {
 	}
 }
 
+func TestProjectServiceRejectsCreateAndMetadataPermissionEdges(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createProjectTestUser(t, db, "metadata-owner@example.com")
+	editor := createProjectTestUser(t, db, "metadata-editor@example.com")
+	successor := createProjectTestUser(t, db, "metadata-successor@example.com")
+	disabled := createProjectTestUser(t, db, "metadata-disabled@example.com")
+	if err := db.UpdateUserStatus(ctx, disabled.ID, "disabled"); err != nil {
+		t.Fatalf("disable transfer target: %v", err)
+	}
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir}
+
+	if _, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{Name: "   "}); !isProjectHTTPError(err, http.StatusBadRequest, "project name required") {
+		t.Fatalf("blank project name error=%v, want bad request", err)
+	}
+	if _, err := svc.CreateProject(ctx, actorWithoutProjectPermissions(owner), project.CreateProjectInput{Name: "No Permission"}); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("create without permission error=%v, want ErrForbidden", err)
+	}
+	storageFile := filepath.Join(t.TempDir(), "storage-is-file")
+	if err := os.WriteFile(storageFile, []byte("not a directory"), 0o644); err != nil {
+		t.Fatalf("write storage file: %v", err)
+	}
+	if _, err := (project.Service{DB: db, StorageDir: storageFile}).CreateProject(ctx, actorFor(owner), project.CreateProjectInput{Name: "Bad Storage"}); err == nil {
+		t.Fatal("CreateProject with file storage root error=nil, want filesystem error")
+	}
+
+	created, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Metadata Permission",
+		InitialMarkdown: "# Metadata\n",
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	if err := svc.UpsertMember(ctx, actorFor(owner), created.ID, project.MemberInput{
+		UserID:      editor.ID,
+		AccessLevel: "editor",
+	}); err != nil {
+		t.Fatalf("share editor: %v", err)
+	}
+	if err := svc.SetProjectStatus(ctx, actorFor(editor), created.ID, "archived"); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("editor archive error=%v, want ErrForbidden", err)
+	}
+	if err := svc.SetProjectColor(ctx, actorFor(editor), created.ID, "blue"); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("editor color error=%v, want ErrForbidden", err)
+	}
+	if err := svc.TransferOwner(ctx, actorFor(editor), created.ID, successor.ID, false); !errors.Is(err, permission.ErrForbidden) {
+		t.Fatalf("editor transfer error=%v, want ErrForbidden", err)
+	}
+	if err := svc.TransferOwner(ctx, actorFor(owner), created.ID, disabled.ID, false); !isProjectHTTPError(err, http.StatusBadRequest, "new owner account is not active") {
+		t.Fatalf("disabled transfer target error=%v, want inactive target", err)
+	}
+
+	projectRoot := projectstore.ProjectRoot(cfg.StorageDir, created.StorageKey)
+	if err := os.RemoveAll(projectRoot); err != nil {
+		t.Fatalf("remove project root: %v", err)
+	}
+	if err := os.WriteFile(projectRoot, []byte("blocks sqlite parent"), 0o644); err != nil {
+		t.Fatalf("write blocking project root file: %v", err)
+	}
+	if _, err := svc.HeadDocument(ctx, actorFor(owner), created.ID); err == nil {
+		t.Fatal("HeadDocument with blocked project root error=nil, want project store open failure")
+	}
+}
+
+func TestProjectServiceUploadFileCleansPartialWritesOnReaderAndSQLiteFailures(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	owner := createProjectTestUser(t, db, "upload-edge-owner@example.com")
+	svc := project.Service{DB: db, StorageDir: cfg.StorageDir}
+	created, err := svc.CreateProject(ctx, actorFor(owner), project.CreateProjectInput{
+		Name:            "Upload Edge Cleanup",
+		InitialMarkdown: "# Upload Edge\n",
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+
+	readErr := errors.New("reader failed")
+	if _, err := svc.UploadFile(ctx, actorFor(owner), created.ID, "broken.txt", "text/plain", failingReader{err: readErr}); !errors.Is(err, readErr) {
+		t.Fatalf("reader upload error=%v, want reader failure", err)
+	}
+	filesRoot := projectstore.FilesDir(cfg.StorageDir, created.StorageKey)
+	assertDirEntries(t, filesRoot, nil)
+
+	fallback, err := svc.UploadFile(ctx, actorFor(owner), created.ID, "...", "application/octet-stream", strings.NewReader("fallback name"))
+	if err != nil {
+		t.Fatalf("upload fallback name: %v", err)
+	}
+	if !strings.HasSuffix(fallback.StoredName, "-upload.bin") || fallback.OriginalName != "..." {
+		t.Fatalf("fallback stored name mismatch: %#v", fallback)
+	}
+	before := entryNames(mustReadDir(t, filesRoot))
+
+	sqlitePath := projectstore.SQLitePath(cfg.StorageDir, created.StorageKey)
+	if err := os.Remove(sqlitePath); err != nil {
+		t.Fatalf("remove project sqlite: %v", err)
+	}
+	if err := os.Mkdir(sqlitePath, 0o755); err != nil {
+		t.Fatalf("replace project sqlite with directory: %v", err)
+	}
+	if _, err := svc.UploadFile(ctx, actorFor(owner), created.ID, "orphan.txt", "text/plain", strings.NewReader("must be removed")); err == nil {
+		t.Fatal("UploadFile with sqlite directory error=nil, want store open failure")
+	}
+	after := entryNames(mustReadDir(t, filesRoot))
+	if strings.Join(after, "\n") != strings.Join(before, "\n") {
+		t.Fatalf("files after sqlite failure=%#v, want unchanged %#v", after, before)
+	}
+}
+
 func TestProjectServiceSearchFiltersVisibilityAndReindexes(t *testing.T) {
 	ctx := context.Background()
 	db, cfg := testutil.NewTestDB(t)
@@ -735,6 +844,31 @@ func (r *closeOnEOFReader) Read(p []byte) (int, error) {
 		r.close()
 	}
 	return n, err
+}
+
+type failingReader struct {
+	err error
+}
+
+func (r failingReader) Read([]byte) (int, error) {
+	return 0, r.err
+}
+
+func mustReadDir(t *testing.T, path string) []os.DirEntry {
+	t.Helper()
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		t.Fatalf("read dir %s: %v", path, err)
+	}
+	return entries
+}
+
+func assertDirEntries(t *testing.T, path string, want []string) {
+	t.Helper()
+	got := entryNames(mustReadDir(t, path))
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("dir %s entries=%#v, want %#v", path, got, want)
+	}
 }
 
 func entryNames(entries []os.DirEntry) []string {

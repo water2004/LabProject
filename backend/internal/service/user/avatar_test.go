@@ -129,6 +129,45 @@ func TestSetAvatarRejectsNonImageAndOversizedInput(t *testing.T) {
 	}
 }
 
+func TestSetAvatarPropagatesReaderErrorsAndCleansFileOnDatabaseFailure(t *testing.T) {
+	ctx := context.Background()
+	svc, db, storageDir := newUserService(t)
+	user, err := db.CreateUser(ctx, database.CreateUserInput{
+		Email: "ava-cleanup@example.com", Password: "Password123!", DisplayName: "Ava Cleanup", RoleID: database.RoleProjectLeader,
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	readErr := errors.New("avatar reader failed")
+	if _, err := svc.SetAvatar(ctx, user.ID, avatarFailingReader{err: readErr}); !errors.Is(err, readErr) {
+		t.Fatalf("reader error=%v, want reader failure", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(storageDir, "avatars", user.ID)); !os.IsNotExist(statErr) {
+		t.Fatalf("avatar dir after reader failure stat err=%v, want not exist", statErr)
+	}
+
+	db.Close()
+	if _, err := svc.SetAvatar(ctx, user.ID, bytes.NewReader(pngBytes(t))); err == nil {
+		t.Fatal("SetAvatar with closed DB error=nil, want database failure")
+	}
+	entries, err := os.ReadDir(filepath.Join(storageDir, "avatars", user.ID))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("read avatar dir after DB failure: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("avatar files after DB failure=%#v, want cleanup", entries)
+	}
+}
+
+type avatarFailingReader struct {
+	err error
+}
+
+func (r avatarFailingReader) Read([]byte) (int, error) {
+	return 0, r.err
+}
+
 func isHTTPStatus(err error, status int) bool {
 	var httpErr util.HTTPError
 	return errors.As(err, &httpErr) && httpErr.Status == status

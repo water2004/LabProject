@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -197,6 +198,7 @@ func TestHTTPRouteValidationAndErrorBranches(t *testing.T) {
 	admin := newTestClient(t, transport)
 	setupAdminViaAPI(t, admin, server.URL, "Validation Admin", "validation.admin@example.com", "ValidationAdmin123!")
 	leader := createLeaderViaAPI(t, admin, server.URL, "Validation Leader", "validation.leader@example.com")
+	expectRawStatusT(t, admin, http.MethodPost, server.URL+"/v1/admin/users", "{", http.StatusBadRequest)
 	expectJSONDetailT(t, admin, http.MethodPost, server.URL+"/v1/admin/users", map[string]string{
 		"display_name": "Duplicate",
 		"email":        "validation.leader@example.com",
@@ -207,12 +209,23 @@ func TestHTTPRouteValidationAndErrorBranches(t *testing.T) {
 	var me apiUser
 	getJSONT(t, admin, server.URL+"/v1/users/me", http.StatusOK, &me)
 	expectJSONDetailT(t, admin, http.MethodPatch, server.URL+"/v1/admin/users/"+me.ID, map[string]string{"status": "disabled"}, http.StatusBadRequest, "cannot disable current user")
+	expectRawStatusT(t, admin, http.MethodPatch, server.URL+"/v1/admin/users/"+leader.ID, "{", http.StatusBadRequest)
 	expectJSONDetailT(t, admin, http.MethodPost, server.URL+"/v1/admin/users/"+me.ID+"/password", map[string]string{"password": "Nope12345!"}, http.StatusBadRequest, "use self password change")
 	expectRawMultipartStatusT(t, admin, http.MethodPost, server.URL+"/v1/admin/backups/import", "bad multipart", http.StatusBadRequest)
 	expectRawStatusT(t, admin, http.MethodPost, server.URL+"/v1/admin/backups/import", "", http.StatusBadRequest)
+	doMultipartUpload(t, admin, server.URL+"/v1/admin/backups/import", "wrong", "bad.zip", []byte("not a zip"), http.StatusBadRequest, nil)
+	doMultipartUpload(t, admin, server.URL+"/v1/admin/backups/import", "file", "bad.zip", []byte("not a zip"), http.StatusBadRequest, nil)
 
 	leaderClient := newTestClient(t, transport)
 	loginViaAPI(t, leaderClient, server.URL, "validation.leader@example.com", "Leader123!")
+	expectJSONDetailT(t, leaderClient, http.MethodGet, server.URL+"/v1/admin/users", nil, http.StatusForbidden, "permission denied")
+	expectJSONDetailT(t, leaderClient, http.MethodPost, server.URL+"/v1/admin/users", map[string]string{
+		"display_name": "Blocked",
+		"email":        "blocked@example.com",
+		"password":     "Blocked123!",
+	}, http.StatusForbidden, "permission denied")
+	expectJSONDetailT(t, leaderClient, http.MethodPatch, server.URL+"/v1/admin/users/"+leader.ID, map[string]string{"status": "active"}, http.StatusForbidden, "permission denied")
+	expectJSONDetailT(t, leaderClient, http.MethodPost, server.URL+"/v1/admin/users/"+leader.ID+"/password", map[string]string{"password": "Blocked123!"}, http.StatusForbidden, "permission denied")
 	expectJSONDetailT(t, leaderClient, http.MethodPost, server.URL+"/v1/projects", map[string]string{
 		"name": "   ",
 	}, http.StatusBadRequest, "project name required")
@@ -281,6 +294,13 @@ func TestHTTPPaginationAccountAndAvatarValidationBranches(t *testing.T) {
 	if len(usersPage.Items) != 1 || !usersPage.HasNext || usersPage.NextCursor == "" || usersPage.PageSize != 1 {
 		t.Fatalf("admin user page mismatch: %#v", usersPage)
 	}
+	var usersSecondPage struct {
+		Items []apiUser `json:"items"`
+	}
+	getJSONT(t, admin, server.URL+"/v1/admin/users?limit=1&cursor="+url.QueryEscape(usersPage.NextCursor), http.StatusOK, &usersSecondPage)
+	if len(usersSecondPage.Items) != 1 || usersSecondPage.Items[0].ID == usersPage.Items[0].ID {
+		t.Fatalf("admin user second page mismatch: first=%#v second=%#v", usersPage.Items, usersSecondPage.Items)
+	}
 	expectRawStatusT(t, admin, http.MethodPatch, server.URL+"/v1/users/me", "{", http.StatusBadRequest)
 	expectJSONDetailT(t, admin, http.MethodPatch, server.URL+"/v1/users/me", map[string]string{}, http.StatusBadRequest, "no account changes provided")
 	expectRawStatusT(t, admin, http.MethodPost, server.URL+"/v1/users/me/password", "{", http.StatusBadRequest)
@@ -313,6 +333,13 @@ func TestHTTPPaginationAccountAndAvatarValidationBranches(t *testing.T) {
 	if len(projectPage.Items) != 1 || !projectPage.HasNext || projectPage.NextCursor == "" || projectPage.PageSize != 1 {
 		t.Fatalf("project page mismatch: %#v", projectPage)
 	}
+	var projectSecondPage struct {
+		Items []apiProject `json:"items"`
+	}
+	getJSONT(t, leader, server.URL+"/v1/projects?limit=1&cursor="+url.QueryEscape(projectPage.NextCursor), http.StatusOK, &projectSecondPage)
+	if len(projectSecondPage.Items) != 1 || projectSecondPage.Items[0].ID == projectPage.Items[0].ID {
+		t.Fatalf("project second page mismatch: first=%#v second=%#v", projectPage.Items, projectSecondPage.Items)
+	}
 
 	var initial apiCommit
 	getJSONT(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/document", http.StatusOK, &initial)
@@ -329,6 +356,13 @@ func TestHTTPPaginationAccountAndAvatarValidationBranches(t *testing.T) {
 	if len(commitPage.Items) != 1 || !commitPage.HasNext || commitPage.NextCursor == "" {
 		t.Fatalf("commit page mismatch: %#v", commitPage)
 	}
+	var commitSecondPage struct {
+		Items []apiCommit `json:"items"`
+	}
+	getJSONT(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/commits?limit=1&cursor="+url.QueryEscape(commitPage.NextCursor), http.StatusOK, &commitSecondPage)
+	if len(commitSecondPage.Items) != 1 || commitSecondPage.Items[0].ID == commitPage.Items[0].ID {
+		t.Fatalf("commit second page mismatch: first=%#v second=%#v", commitPage.Items, commitSecondPage.Items)
+	}
 
 	doMultipartUpload(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/files", "file", "one.txt", []byte("one"), http.StatusCreated, nil)
 	doMultipartUpload(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/files", "file", "two.txt", []byte("two"), http.StatusCreated, nil)
@@ -340,6 +374,13 @@ func TestHTTPPaginationAccountAndAvatarValidationBranches(t *testing.T) {
 	getJSONT(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/files?limit=1", http.StatusOK, &filePage)
 	if len(filePage.Items) != 1 || !filePage.HasNext || filePage.NextCursor == "" {
 		t.Fatalf("file page mismatch: %#v", filePage)
+	}
+	var fileSecondPage struct {
+		Items []apiProjectFile `json:"items"`
+	}
+	getJSONT(t, leader, server.URL+"/v1/projects/"+firstProject.ID+"/files?limit=1&cursor="+url.QueryEscape(filePage.NextCursor), http.StatusOK, &fileSecondPage)
+	if len(fileSecondPage.Items) != 1 || fileSecondPage.Items[0].ID == filePage.Items[0].ID {
+		t.Fatalf("file second page mismatch: first=%#v second=%#v", filePage.Items, fileSecondPage.Items)
 	}
 	var emptySearch struct {
 		Items []searchItem `json:"items"`
@@ -355,6 +396,7 @@ func TestHTTPRemainingRouteErrorsAndReadBranches(t *testing.T) {
 	freshServer := httptest.NewServer(freshHandler)
 	t.Cleanup(freshServer.Close)
 	fresh := newTestClient(t, freshServer.Client().Transport)
+	expectRawStatusT(t, fresh, http.MethodPost, freshServer.URL+"/v1/setup/admin", "{", http.StatusBadRequest)
 	expectJSONDetailT(t, fresh, http.MethodPost, freshServer.URL+"/v1/setup/admin", map[string]string{
 		"display_name": "Bad Setup",
 		"email":        "bad-email",
@@ -402,6 +444,7 @@ func TestHTTPRemainingRouteErrorsAndReadBranches(t *testing.T) {
 		"user_id":      viewerUser.ID,
 		"access_level": "viewer",
 	}, http.StatusOK, nil)
+	doMultipartUpload(t, viewer, server.URL+"/v1/projects/"+created.ID+"/files", "file", "blocked.txt", []byte("blocked"), http.StatusForbidden, nil)
 	expectJSONDetailT(t, viewer, http.MethodDelete, server.URL+"/v1/projects/"+created.ID+"/draft", nil, http.StatusForbidden, "permission denied")
 	expectJSONDetailT(t, viewer, http.MethodDelete, server.URL+"/v1/projects/"+created.ID+"/members/user:"+viewerUser.ID, nil, http.StatusForbidden, "permission denied")
 	expectStatusT(t, leader, http.MethodDelete, server.URL+"/v1/projects/"+created.ID+"/members/user:"+viewerUser.ID, http.StatusOK, nil)
@@ -420,6 +463,30 @@ func TestHTTPRemainingRouteErrorsAndReadBranches(t *testing.T) {
 		t.Fatalf("delete ghost behind session: %v", err)
 	}
 	expectJSONDetailT(t, ghost, http.MethodGet, server.URL+"/v1/users/me", nil, http.StatusUnauthorized, "invalid session")
+}
+
+func TestHTTPDatabaseFailureBranchesAfterAuthCache(t *testing.T) {
+	db, handler, _ := testutil.NewTestHandler(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	admin := newTestClient(t, server.Client().Transport)
+	setupAdminViaAPI(t, admin, server.URL, "DB Failure Admin", "db.failure.admin@example.com", "DbFailure123!")
+
+	var me apiUser
+	getJSONT(t, admin, server.URL+"/v1/users/me", http.StatusOK, &me)
+	db.Close()
+
+	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/setup/status", http.StatusInternalServerError, nil)
+	expectStatusT(t, admin, http.MethodPost, server.URL+"/v1/setup/admin", http.StatusInternalServerError, map[string]string{
+		"display_name": "After Close",
+		"email":        "after.close@example.com",
+		"password":     "AfterClose123!",
+	})
+	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/admin/users", http.StatusInternalServerError, nil)
+	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/users/me", http.StatusInternalServerError, nil)
+	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/projects", http.StatusInternalServerError, nil)
+	expectStatusT(t, admin, http.MethodGet, server.URL+"/v1/search?q=db-failure", http.StatusInternalServerError, nil)
+	expectStatusT(t, admin, http.MethodPost, server.URL+"/v1/auth/logout", http.StatusInternalServerError, map[string]string{})
 }
 
 type apiUserWithAvatar struct {

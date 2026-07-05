@@ -225,6 +225,42 @@ func TestStoreRecordsFilesWithoutDeletePathAndReadsExactRows(t *testing.T) {
 	}
 }
 
+func TestStoreCommitDefaultsAndClosedStoreErrors(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	initial, err := store.InitProject(ctx, "prj_defaults", "# Defaults\n", "user:owner", "owner")
+	if err != nil {
+		t.Fatalf("init project: %v", err)
+	}
+	second, err := store.Commit(ctx, initial.ID, "# Defaults\nv2\n", "   ", "user:owner", "owner")
+	if err != nil {
+		t.Fatalf("commit with blank message: %v", err)
+	}
+	if second.Message != "update document" || second.ParentCommitID != initial.ID || second.CommitNo != 2 {
+		t.Fatalf("default commit mismatch: %#v", second)
+	}
+	if _, err := store.Rollback(ctx, "cmt_missing", second.ID, "", "user:owner", "owner"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("rollback missing target error=%v, want sql.ErrNoRows", err)
+	}
+
+	closed, err := Open(filepath.Join(t.TempDir(), "closed.sqlite"))
+	if err != nil {
+		t.Fatalf("open closed store: %v", err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	if _, err := closed.InitProject(ctx, "prj_closed", "# Closed\n", "user:owner", "owner"); err == nil {
+		t.Fatal("InitProject on closed store error=nil, want error")
+	}
+	if _, err := closed.ListCommits(ctx, 10, nil); err == nil {
+		t.Fatal("ListCommits on closed store error=nil, want error")
+	}
+	if _, err := closed.Commit(ctx, initial.ID, "# Closed\n", "", "user:owner", "owner"); err == nil {
+		t.Fatal("Commit on closed store error=nil, want error")
+	}
+}
+
 func TestOpenRejectsDirectoryPath(t *testing.T) {
 	if store, err := Open(t.TempDir()); err == nil {
 		store.Close()

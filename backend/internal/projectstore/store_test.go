@@ -46,6 +46,22 @@ func TestStoreMaintainsLinearMarkdownHistoryDraftsAndRollback(t *testing.T) {
 	if gotDraft == nil || gotDraft.ContentMarkdown != "# 草稿\n样品 B\n" || !gotDraft.Dirty {
 		t.Fatalf("stored draft mismatch: %#v", gotDraft)
 	}
+	if err := store.DeleteDraft(ctx, "user:missing"); err != nil {
+		t.Fatalf("delete missing draft: %v", err)
+	}
+	if err := store.DeleteDraft(ctx, "user:owner"); err != nil {
+		t.Fatalf("delete draft: %v", err)
+	}
+	gotDraft, err = store.Draft(ctx, "user:owner")
+	if err != nil {
+		t.Fatalf("read draft after delete: %v", err)
+	}
+	if gotDraft != nil {
+		t.Fatalf("draft after delete=%#v, want nil", gotDraft)
+	}
+	if _, err := store.SaveDraft(ctx, "user:owner", initial.ID, "# 草稿\n样品 B\n"); err != nil {
+		t.Fatalf("save draft again: %v", err)
+	}
 
 	second, err := store.Commit(ctx, initial.ID, "# 二版\n样品 B\n", "记录样品 B", "user:owner", "owner")
 	if err != nil {
@@ -156,8 +172,72 @@ func TestStoreRecordsFilesWithoutDeletePathAndReadsExactRows(t *testing.T) {
 	if got != first {
 		t.Fatalf("file by id mismatch: got %#v want %#v", got, first)
 	}
+	if err := store.RemoveFile(ctx, first.ID); err != nil {
+		t.Fatalf("remove file: %v", err)
+	}
+	if _, err := store.FileByID(ctx, first.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("removed file error=%v, want sql.ErrNoRows", err)
+	}
+	files, err = store.ListFiles(ctx, 100, nil)
+	if err != nil {
+		t.Fatalf("list files after remove: %v", err)
+	}
+	if len(files) != 1 || files[0] != second {
+		t.Fatalf("files after remove mismatch: %#v", files)
+	}
 	if _, err := store.FileByID(ctx, "missing"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("missing file error=%v, want sql.ErrNoRows", err)
+	}
+}
+
+func TestValidateExistingAcceptsCurrentSchemaAndRejectsInvalidStores(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "valid.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("open valid store: %v", err)
+	}
+	if _, err := store.InitProject(ctx, "prj_valid", "# Valid\n", "user:owner", "owner"); err != nil {
+		store.Close()
+		t.Fatalf("init valid project: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close valid store: %v", err)
+	}
+	if err := ValidateExisting(path); err != nil {
+		t.Fatalf("validate current schema: %v", err)
+	}
+
+	noHeadPath := filepath.Join(t.TempDir(), "no-head.sqlite")
+	noHead, err := Open(noHeadPath)
+	if err != nil {
+		t.Fatalf("open no-head store: %v", err)
+	}
+	if err := noHead.Close(); err != nil {
+		t.Fatalf("close no-head store: %v", err)
+	}
+	if err := ValidateExisting(noHeadPath); !errors.Is(err, ErrInvalidSchema) {
+		t.Fatalf("no-head validation error=%v, want ErrInvalidSchema", err)
+	}
+
+	badVersionPath := filepath.Join(t.TempDir(), "bad-version.sqlite")
+	badVersion, err := Open(badVersionPath)
+	if err != nil {
+		t.Fatalf("open bad-version store: %v", err)
+	}
+	if _, err := badVersion.InitProject(ctx, "prj_bad_version", "# Bad Version\n", "user:owner", "owner"); err != nil {
+		badVersion.Close()
+		t.Fatalf("init bad-version project: %v", err)
+	}
+	if _, err := badVersion.db.Exec(`UPDATE project_meta SET value='999' WHERE key='schema_version'`); err != nil {
+		badVersion.Close()
+		t.Fatalf("set bad schema version: %v", err)
+	}
+	if err := badVersion.Close(); err != nil {
+		t.Fatalf("close bad-version store: %v", err)
+	}
+	if err := ValidateExisting(badVersionPath); !errors.Is(err, ErrInvalidSchema) {
+		t.Fatalf("bad-version validation error=%v, want ErrInvalidSchema", err)
 	}
 }
 

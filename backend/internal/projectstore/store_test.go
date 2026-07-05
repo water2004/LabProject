@@ -107,6 +107,20 @@ func TestStoreMaintainsLinearMarkdownHistoryDraftsAndRollback(t *testing.T) {
 	if len(commits) != 3 || commits[0].ID != rollback.ID || commits[1].ID != second.ID || commits[2].ID != initial.ID {
 		t.Fatalf("commits should be newest first, got %#v", commits)
 	}
+	defaultLimitCommits, err := store.ListCommits(ctx, 0, nil)
+	if err != nil {
+		t.Fatalf("list commits default limit: %v", err)
+	}
+	if len(defaultLimitCommits) != 3 {
+		t.Fatalf("default limit commits=%#v", defaultLimitCommits)
+	}
+	cursorCommits, err := store.ListCommits(ctx, 10, &CommitCursor{CommitNo: rollback.CommitNo})
+	if err != nil {
+		t.Fatalf("list commits after cursor: %v", err)
+	}
+	if len(cursorCommits) != 2 || cursorCommits[0].ID != second.ID || cursorCommits[1].ID != initial.ID {
+		t.Fatalf("cursor commits mismatch: %#v", cursorCommits)
+	}
 
 	diff, err := store.UnifiedDiff(ctx, second.ID, initial.ID)
 	if err != nil {
@@ -116,6 +130,13 @@ func TestStoreMaintainsLinearMarkdownHistoryDraftsAndRollback(t *testing.T) {
 		if !strings.Contains(diff, want) {
 			t.Fatalf("diff missing %q:\n%s", want, diff)
 		}
+	}
+	initialDiff, err := store.Diff(ctx, initial.ID, "")
+	if err != nil {
+		t.Fatalf("initial diff: %v", err)
+	}
+	if initialDiff.BaseCommitID != "" || initialDiff.OldContent != "" || initialDiff.NewContent != initial.ContentMarkdown {
+		t.Fatalf("initial diff mismatch: %#v", initialDiff)
 	}
 }
 
@@ -164,6 +185,20 @@ func TestStoreRecordsFilesWithoutDeletePathAndReadsExactRows(t *testing.T) {
 	if len(files) != 2 || files[0] != second || files[1] != first {
 		t.Fatalf("files should be exact newest-first rows, got %#v", files)
 	}
+	defaultLimitFiles, err := store.ListFiles(ctx, 0, nil)
+	if err != nil {
+		t.Fatalf("list files default limit: %v", err)
+	}
+	if len(defaultLimitFiles) != 2 {
+		t.Fatalf("default limit files=%#v", defaultLimitFiles)
+	}
+	cursorFiles, err := store.ListFiles(ctx, 10, &FileCursor{CreatedAt: second.CreatedAt, ID: second.ID})
+	if err != nil {
+		t.Fatalf("list files after cursor: %v", err)
+	}
+	if len(cursorFiles) != 1 || cursorFiles[0] != first {
+		t.Fatalf("cursor files mismatch: %#v", cursorFiles)
+	}
 
 	got, err := store.FileByID(ctx, "fil_1")
 	if err != nil {
@@ -187,6 +222,13 @@ func TestStoreRecordsFilesWithoutDeletePathAndReadsExactRows(t *testing.T) {
 	}
 	if _, err := store.FileByID(ctx, "missing"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("missing file error=%v, want sql.ErrNoRows", err)
+	}
+}
+
+func TestOpenRejectsDirectoryPath(t *testing.T) {
+	if store, err := Open(t.TempDir()); err == nil {
+		store.Close()
+		t.Fatal("open directory path should fail")
 	}
 }
 

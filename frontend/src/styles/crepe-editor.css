@@ -5,13 +5,22 @@
 @import '@milkdown/crepe/theme/common/style.css';
 
 .milkdown {
+  /* Editor-local surfaces — a subtle raised tone (NOT the app's --color-surface,
+     which equals the page bg and would be invisible). Kept gentle so blocks
+     read without needing borders. --editor-line is a mid gray for table grid
+     lines only; toolbar/menu icons get their own foreground color below since
+     Crepe otherwise paints them with the (faint) outline color. */
+  --editor-panel: #f1f2f5;        /* code block bg, table header */
+  --editor-panel-low: #e8eaee;    /* nested / lower surfaces */
+  --editor-line: #b9bfc9;         /* table grid lines — clearly visible */
+
   --crepe-color-background: var(--color-bg);
   --crepe-color-on-background: var(--color-text);
-  --crepe-color-surface: var(--color-surface);
-  --crepe-color-surface-low: var(--color-bg-subtle);
+  --crepe-color-surface: var(--editor-panel);
+  --crepe-color-surface-low: var(--editor-panel-low);
   --crepe-color-on-surface: var(--color-text);
   --crepe-color-on-surface-variant: var(--color-text-secondary);
-  --crepe-color-outline: var(--color-border);
+  --crepe-color-outline: var(--editor-line);
   --crepe-color-primary: var(--color-accent);
   --crepe-color-secondary: var(--color-accent-subtle);
   --crepe-color-on-secondary: var(--color-text);
@@ -21,17 +30,27 @@
   --crepe-color-error: var(--color-danger);
   --crepe-color-hover: var(--color-surface-hover);
   --crepe-color-selected: var(--color-accent-subtle);
-  --crepe-color-inline-area: var(--color-surface-hover);
+  --crepe-color-inline-area: var(--editor-panel-low);
 
   --crepe-font-title: inherit;
   --crepe-font-default: inherit;
   --crepe-font-code: var(--font-mono);
 
-  --crepe-shadow-1: var(--shadow-sm);
-  --crepe-shadow-2: var(--shadow-md);
+  /* Clear elevation so floating toolbar / menus read as distinct popups
+     without needing a border. */
+  --crepe-shadow-1: 0 1px 3px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.14);
+  --crepe-shadow-2: 0 2px 6px rgba(0, 0, 0, 0.14), 0 8px 24px rgba(0, 0, 0, 0.18);
 
   background: var(--color-bg);
   color: var(--color-text);
+}
+
+.dark .milkdown {
+  --editor-panel: #1c1d21;
+  --editor-panel-low: #16171a;
+  --editor-line: #41444c;
+  --crepe-shadow-1: 0 1px 3px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.55);
+  --crepe-shadow-2: 0 2px 6px rgba(0, 0, 0, 0.55), 0 8px 24px rgba(0, 0, 0, 0.6);
 }
 
 /* The editable surface fills its (scrolling) container. */
@@ -45,6 +64,46 @@
 .milkdown .ProseMirror h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; }
 .milkdown .ProseMirror h2 { font-size: 1.4rem; font-weight: 600; letter-spacing: -0.01em; }
 .milkdown .ProseMirror h3 { font-size: 1.15rem; font-weight: 600; }
+
+/* Crepe dilutes table borders to 20% opacity (color-mix … transparent 80%),
+   which disappears on our surfaces. Force solid, full-strength grid lines.
+   Tables are the one place we DO want visible lines. */
+.milkdown .ProseMirror table td,
+.milkdown .ProseMirror table th {
+  border: 1px solid var(--editor-line) !important;
+}
+.milkdown .ProseMirror table th {
+  background: var(--editor-panel);
+  font-weight: 600;
+}
+
+/* Toolbar / slash-menu icons: Crepe paints these with --crepe-color-outline
+   (the faint grid-line color), so they wash out. Repaint with proper
+   foreground colors — normal = secondary text, active = accent. */
+.milkdown .milkdown-toolbar .toolbar-item svg {
+  color: var(--color-text-secondary);
+  fill: var(--color-text-secondary);
+}
+.milkdown .milkdown-toolbar .toolbar-item:hover svg {
+  color: var(--color-text);
+  fill: var(--color-text);
+}
+.milkdown .milkdown-toolbar .toolbar-item.active svg {
+  color: var(--color-accent);
+  fill: var(--color-accent);
+}
+
+/* Slash (/) menu + block-handle icons hit the same faint-outline bug. */
+.milkdown .milkdown-slash-menu .menu-groups .menu-group li svg,
+.milkdown .milkdown-block-handle .operation-item svg {
+  color: var(--color-text-secondary);
+  fill: var(--color-text-secondary);
+}
+.milkdown .milkdown-slash-menu .menu-groups .menu-group li.hover svg,
+.milkdown .milkdown-slash-menu .menu-groups .menu-group li:hover svg {
+  color: var(--color-text);
+  fill: var(--color-text);
+}
 
 /* Mermaid diagram preview rendered in code-block preview area. */
 .mermaid-preview {

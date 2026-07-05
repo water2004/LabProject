@@ -101,3 +101,45 @@ func TestAuthServiceUsesAuthUserCacheAndInvalidationExactly(t *testing.T) {
 		t.Fatalf("disabled user after invalidation ok=%v err=%v, want not authenticated", ok, err)
 	}
 }
+
+func TestAuthServiceDeletesAccessTokensByUserWithOptionalKeep(t *testing.T) {
+	ctx := context.Background()
+	db, cfg := testutil.NewTestDB(t)
+	user, err := db.CreateInitialAdmin(ctx, database.CreateUserInput{
+		Email:       "delete-access@example.com",
+		Password:    "DeleteAccess123!",
+		DisplayName: "Delete Access Admin",
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	redis := redisstore.NewMemoryStore()
+	svc := auth.Service{Cfg: cfg, DB: db, Redis: redis}
+	first, err := svc.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("issue first session: %v", err)
+	}
+	second, err := svc.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("issue second session: %v", err)
+	}
+
+	if err := svc.DeleteAccessTokensByUserExcept(ctx, user.ID, first.AccessToken); err != nil {
+		t.Fatalf("delete access tokens except first: %v", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, first.AccessToken); err != nil || !ok {
+		t.Fatalf("kept access token ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, second.AccessToken); err != nil || ok {
+		t.Fatalf("deleted access token ok=%v err=%v, want unauthenticated", ok, err)
+	}
+	if err := svc.DeleteAccessTokensByUser(ctx, user.ID); err != nil {
+		t.Fatalf("delete all access tokens: %v", err)
+	}
+	if _, ok, err := svc.ActorForAccess(ctx, first.AccessToken); err != nil || ok {
+		t.Fatalf("deleted kept token ok=%v err=%v, want unauthenticated", ok, err)
+	}
+	if err := svc.RevokeSession(ctx, "", ""); err != nil {
+		t.Fatalf("revoke empty session should be no-op: %v", err)
+	}
+}
